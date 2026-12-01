@@ -49,6 +49,18 @@ offers are offered for bulk deletion after confirmation. Reliability over speed:
   Login checked on the preview 2026-12-01: OK. Swagger JSON is 403 even WITH the API token (needs a browser login); /eldorado also
   tries the newsletter's seller-api-eligibility / seller-api-docs endpoints (GET).
   DECIDED (user 2026-12-01): Eldorado price = the SAME price/multiplier as GameBoost (USD), and the >= 150 round-up rule applies too.
+  SPEC RECEIVED 2026-12-01 (user pasted the Swagger JSON). Account offers: POST /api/v1/account-management/me/offers,
+  body { details: { offerTitle, mainOfferImage, offerImages[], description, guaranteedDeliveryTime (enum Minute5..Day100;
+  never Instant/Automated), pricing { quantity 1, minQuantity 1, pricePerUnit { amount, currency "USD" } }, hasOriginalEmail },
+  augmentedGame { gameId (string), category "Account", tradeEnvironmentId?, offerAttributes [{ id }] }, accountDeliveryDetails? (auto
+  delivery: never sent) }. No state field: a new offer is probably ACTIVE at once -> "draft" = create then PUT .../{id}/pause.
+  Also: PUT/DELETE .../me/offers/{id}, PUT .../{id}/pause|resume|price, GET .../me/offers?searchQuery= (duplicate/recovery lookup).
+  Images are URL objects {smallImage, largeImage, originalSizeImage}; there is NO upload endpoint, so whether outside links
+  (postimg, FunPay) are accepted is UNKNOWN until one live test. No game/attribute library endpoint in the spec: ids are learned
+  read-only from existing offers / the CSV template (/eldorado "Look at Eldorado data"). Spec marks a header `swagger:
+  "Swager request"` as required on every call (looks like a Swagger artifact; reads are tried without it first).
+  Built (pure, tested, NOT wired to any POST yet): lib/destinations/eldorado/offer.ts (buildAccountOffer: 160/2000 limits,
+  5 images, delivery time rounded UP, seller tag, rounded USD price), explore.ts + GET /api/eldorado/explore (read-only).
 - If FunPay blocks the server: never loop faster or rotate addresses. Plan A slower + backoff + cache; Plan B capture HTML in the employee's
   browser and send it to the app; Plan C paid fetching service (ask before spending money).
 

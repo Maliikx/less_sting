@@ -95,3 +95,49 @@ test("eldorado spec: the seller-api-docs endpoint is tried first (GET); its answ
   assert.ok(seen.every(x => x.startsWith("GET ")))
   assert.match(r.attempts[0].note!, /isEligible/)
 })
+
+test("eldorado offer body: fields from the API description; delivery never faster; limits; same rounded USD price", async () => {
+  const { buildAccountOffer, eldoradoDeliveryTime, fitTitle } = await import("../lib/destinations/eldorado/offer")
+  assert.equal(eldoradoDeliveryTime(1, "hours"), "Hour1")
+  assert.equal(eldoradoDeliveryTime(4, "hours"), "Hour5", "rounded UP to the next Eldorado option")
+  assert.equal(eldoradoDeliveryTime(2, "days"), "Day2")
+  assert.equal(eldoradoDeliveryTime(200, "days"), null)
+  assert.ok(fitTitle("word ".repeat(60)).length <= 160)
+  const imgs = Array.from({ length: 8 }, (_, i) => `https://i.postimg.cc/x/${i}.png`)
+  const r = buildAccountOffer({
+    title: "Fortnite account 200 skins", description: "Line one.\nLine two.", images: [...imgs, "http://insecure/x.png"], seller: "M",
+    link: "https://funpay.com/en/lots/offer?id=82035328", price: 323.4, deliveryDuration: 3, deliveryUnit: "hours",
+    game: { gameId: "16", tradeEnvironmentId: "16-1", attributeIds: ["a-1"] },
+  })
+  assert.ok(r.ok)
+  if (!r.ok) return
+  const d = (r.body as any).details
+  assert.equal(r.price, 325)
+  assert.deepEqual(d.pricing, { quantity: 1, minQuantity: 1, pricePerUnit: { amount: 325, currency: "USD" } })
+  assert.equal(d.guaranteedDeliveryTime, "Hour3")
+  assert.equal(d.offerImages.length, 5)
+  assert.equal(d.mainOfferImage.originalSizeImage, imgs[0])
+  assert.match(d.description, /Line two\.\n\n#M-82035328$/)
+  assert.deepEqual((r.body as any).augmentedGame, { gameId: "16", category: "Account", tradeEnvironmentId: "16-1", offerAttributes: [{ id: "a-1" }] })
+  assert.equal((r.body as any).accountDeliveryDetails, undefined, "manual delivery: no account data is ever sent")
+  assert.ok(r.warnings.some(w => /3 image/.test(w)))
+  const long = buildAccountOffer({ title: "t", description: "A sentence. ".repeat(300), images: imgs, seller: "M", link: "x/12345678", price: 10, deliveryDuration: 1, deliveryUnit: "days", game: { gameId: "1" } })
+  assert.ok(long.ok && (long.body as any).details.description.length <= 2000 && long.warnings.some(w => /description/.test(w)))
+  assert.equal(buildAccountOffer({ title: "t", description: "", images: [], seller: "M", link: "x", price: 10, deliveryDuration: 1, deliveryUnit: "days", game: { gameId: "1" } }).ok, false)
+})
+
+test("eldorado explore: GET only; offers summarised; route needs a session", async () => {
+  const { explore } = await import("../lib/destinations/eldorado/explore")
+  const methods: string[] = []
+  const fetcher: FetchLike = async (url, init) => {
+    if (url.endsWith("/token")) return reply(200, JSON.stringify({ accessToken: "tok-aaaaaaaaaaaa" }))
+    methods.push(`${init?.method} ${url}`)
+    return reply(200, JSON.stringify({ results: [{ offer: { id: "o1", gameId: "16", offerTitle: "T", offerAttributeIdValues: [{ id: "v1", attributeId: "a1", name: "Platform", value: "PC" }], mainOfferImage: { largeImage: "https://cdn/x.jpg" } } }] }))
+  }
+  const r = await explore(new EldoradoAuth(CREDS, fetcher), fetcher, "public-offers", new URLSearchParams("gameId=16"))
+  assert.ok(methods.every(m => m.startsWith("GET ")))
+  assert.match(methods[0], /account-management\/offers\?.*gameId=16/)
+  assert.deepEqual(r.offers[0].attributes, ["Platform = PC [id v1, attr a1]"])
+  const { GET } = await import("../app/api/eldorado/explore/route")
+  assert.equal((await GET(new Request("http://localhost/api/eldorado/explore?what=my-offers"))).status, 401)
+})
