@@ -17,6 +17,17 @@ export const SPEC_CANDIDATES = [
 
 export type SpecAttempt = { url: string; status: number | string; note?: string }
 
+/** Seller endpoints from Eldorado's 2026-11-27 newsletter that are about API access/docs (new v1 path first, old as fallback). */
+export const DOCS_ENDPOINTS = [
+  "/api/v1/orders/me/seller-api-eligibility",
+  "/api/orders/me/sellerApiEligibility",
+  "/api/v1/orders/me/seller-api-docs",
+  "/api/orders/me/sellerApiDocs",
+]
+
+/** Short, single-line preview of an answer for the page (no secrets are expected in these answers). */
+export const preview = (text: string, max = 400) => text.replace(/\s+/g, " ").trim().slice(0, max)
+
 /** JSON addresses mentioned in a Swagger UI page or its initializer script. */
 export function specUrlsIn(text: string, pageUrl: string): string[] {
   const out: string[] = []
@@ -49,8 +60,26 @@ export async function fetchSellerSpec(auth: EldoradoAuth, fetcher: FetchLike): P
     }
   }
 
-  // 1. read the Swagger UI page (and its initializer) for the real JSON address
+  // 0. the seller API's own eligibility / docs endpoints (may return the description, or where it is)
   const candidates: string[] = []
+  for (const p of DOCS_ENDPOINTS) {
+    const url = `${ELDORADO_BASE}${p}`
+    const r = await get(url)
+    const a = attempts[attempts.length - 1]
+    if (!r.text) continue
+    a.note = preview(r.text)
+    if (!r.ok) continue
+    try {
+      const j = JSON.parse(r.text)
+      if (isSpec(j)) return { url, spec: j, attempts }
+    } catch {
+      /* not JSON: may be a page or a link */
+    }
+    candidates.push(...specUrlsIn(r.text, url))
+    for (const m of r.text.matchAll(/https:\/\/[^\s"'<>]*eldorado\.gg[^\s"'<>]*/g)) if (!candidates.includes(m[0])) candidates.push(m[0])
+  }
+
+  // 1. read the Swagger UI page (and its initializer) for the real JSON address
   const page = `${ELDORADO_BASE}/swagger/seller/index.html`
   const ui = await get(page)
   if (ui.ok) {

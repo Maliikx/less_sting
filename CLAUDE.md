@@ -46,6 +46,9 @@ offers are offered for bulk deletion after confirmation. Reliability over speed:
   game-specific Offer Details. Order endpoints move to api/v1/... by 2026-12-11 (use v1 paths for anything new).
   Swagger (eldorado.gg/swagger/seller/index.html) needs auth: fetched read-only via /eldorado (`lib/destinations/eldorado`).
   Env: ELDORADO_CLIENT_ID, ELDORADO_CLIENT_SECRET (Vercel only). No offer code until the spec is read.
+  Login checked on the preview 2026-12-01: OK. Swagger JSON is 403 even WITH the API token (needs a browser login); /eldorado also
+  tries the newsletter's seller-api-eligibility / seller-api-docs endpoints (GET).
+  DECIDED (user 2026-12-01): Eldorado price = the SAME price/multiplier as GameBoost (USD), and the >= 150 round-up rule applies too.
 - If FunPay blocks the server: never loop faster or rotate addresses. Plan A slower + backoff + cache; Plan B capture HTML in the employee's
   browser and send it to the app; Plan C paid fetching service (ask before spending money).
 

@@ -76,3 +76,22 @@ test("route /api/eldorado/spec needs a session; without credentials it says what
   assert.equal(res.status, 400)
   assert.match((await res.json()).error, /ELDORADO_CLIENT_ID/)
 })
+
+test("eldorado spec: the seller-api-docs endpoint is tried first (GET); its answer is shown; a spec there is used", async () => {
+  const { DOCS_ENDPOINTS } = await import("../lib/destinations/eldorado/spec")
+  const spec = { openapi: "3.0.1", info: { title: "Seller API" }, paths: { "/api/v1/offers": { post: {} } } }
+  const seen: string[] = []
+  const fetcher: FetchLike = async (url, init) => {
+    if (url.endsWith("/token")) return reply(200, JSON.stringify({ accessToken: "tok-aaaaaaaaaaaa" }))
+    seen.push(`${init?.method} ${url.replace("https://www.eldorado.gg", "")}`)
+    if (url.endsWith("/api/v1/orders/me/seller-api-eligibility")) return reply(200, JSON.stringify({ isEligible: true }))
+    if (url.endsWith("/api/v1/orders/me/seller-api-docs")) return reply(200, JSON.stringify({ url: "https://www.eldorado.gg/docs/seller/openapi.json" }))
+    if (url.endsWith("/docs/seller/openapi.json")) return reply(200, JSON.stringify(spec))
+    return reply(404, "{}")
+  }
+  const r = await fetchSellerSpec(new EldoradoAuth(CREDS, fetcher), fetcher)
+  assert.equal(r.url, "https://www.eldorado.gg/docs/seller/openapi.json")
+  assert.equal(seen[0], `GET ${DOCS_ENDPOINTS[0]}`)
+  assert.ok(seen.every(x => x.startsWith("GET ")))
+  assert.match(r.attempts[0].note!, /isEligible/)
+})

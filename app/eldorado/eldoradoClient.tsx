@@ -69,7 +69,14 @@ export default function EldoradoClient() {
               {check.attempts && !check.ok && (
                 <details open>
                   <summary className="cursor-pointer text-neutral-300">What was tried (send this to Claude)</summary>
-                  <ul className="mt-1 font-mono text-xs">{check.attempts.map((a, i) => <li key={i}>{a.status} {a.url} {a.note || ""}</li>)}</ul>
+                  <ul className="mt-1 space-y-1 font-mono text-xs">
+                    {check.attempts.map((a, i) => (
+                      <li key={i}>
+                        <b>{a.status}</b> {a.url}
+                        {a.note && <div className="whitespace-pre-wrap break-all pl-4 text-neutral-400">{a.note}</div>}
+                      </li>
+                    ))}
+                  </ul>
                 </details>
               )}
             </div>
