@@ -37,7 +37,15 @@ offers are offered for bulk deletion after confirmation. Reliability over speed:
 - "Blocked" or timed-out source pages are never treated as dead. Dead = two `not_found` results at least 24 h apart; stop the scan if an abnormal share is not_found.
 - Capacity target ~300 listings/day: keep tokens low (cascade, trim, cache), keep the provider chain.
 - Source adapters in `lib/sources`, destination adapters (GameBoost only for now).
-- **Eldorado is PARKED** (later: a second destination, not a source). Do not write Eldorado code.
+- **Eldorado (UN-PARKED by the user 2026-12-01): a second DESTINATION next to GameBoost.** Goals: list on Eldorado and/or
+  GameBoost from Batch listing; handle each site's game details; work around Eldorado's 5-image limit; handle each API's rules.
+  Facts (support.eldorado.gg/en/articles/16127288): verified sellers only; Client ID + Client secret (Dashboard > Seller API, max 2,
+  expire 1-365 days) -> POST https://www.eldorado.gg/api/authentication/seller/token JSON {clientId, clientSecret} -> 15-min
+  Bearer token; offers can be created/updated/paused/resumed/deleted; "What you can't do: ... Offer images"; NO TEST ENVIRONMENT
+  (every call is live). Account offers: title <= 160, description <= 2000, up to 5 images (JPEG/PNG/HEIC <= 10 MB), price in USD,
+  game-specific Offer Details. Order endpoints move to api/v1/... by 2026-12-11 (use v1 paths for anything new).
+  Swagger (eldorado.gg/swagger/seller/index.html) needs auth: fetched read-only via /eldorado (`lib/destinations/eldorado`).
+  Env: ELDORADO_CLIENT_ID, ELDORADO_CLIENT_SECRET (Vercel only). No offer code until the spec is read.
 - If FunPay blocks the server: never loop faster or rotate addresses. Plan A slower + backoff + cache; Plan B capture HTML in the employee's
   browser and send it to the app; Plan C paid fetching service (ask before spending money).
 
