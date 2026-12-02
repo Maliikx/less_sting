@@ -24,6 +24,7 @@ import type { GameRef } from "@/lib/auto/games"
 import type { EldoradoPrep, EldoradoResult } from "@/lib/destinations/eldorado/destination"
 import { describeAttribute, type OfferAttribute } from "@/lib/destinations/eldorado/library"
 import { eldoradoChecks } from "@/lib/auto/eldoradoChecks"
+import { DEFAULT_ELDORADO_DELIVERY, ELDORADO_ACCOUNT_DELIVERY, isEldoradoDelivery, type EldoradoDelivery } from "@/lib/destinations/eldorado/offer"
 import type { EldoradoGame } from "@/lib/destinations/eldorado/library"
 
 const CHUNK = 8 // /api/ai/prepare max (the server reads pages 1.5 s apart, 3 offers in flight)
@@ -42,10 +43,12 @@ type Settings = {
   listNow: boolean
   /** Where Publish sends the offers. */
   sites: Sites
+  /** Eldorado's own delivery time: account offers only offer 20 minutes or 1 day. */
+  eldoradoDelivery: EldoradoDelivery
 }
 const DEFAULT_SETTINGS: Settings = {
   seller: "", deliveryDuration: "1", deliveryUnit: "hours", defaultDescription: "", deliveryInstructions: "",
-  credentialsTemplate: DEFAULT_CREDENTIALS_TEMPLATE, listNow: false, sites: "gameboost",
+  credentialsTemplate: DEFAULT_CREDENTIALS_TEMPLATE, listNow: false, sites: "gameboost", eldoradoDelivery: DEFAULT_ELDORADO_DELIVERY,
 }
 const SETTINGS_KEY = "ls-auto-settings-v3"
 /** Site colours: GameBoost blue, Eldorado yellow. */
@@ -421,6 +424,7 @@ export default function AutoClient() {
             deliveryUnit: settings.deliveryUnit,
             defaultDescription: settings.defaultDescription || undefined,
             credentialsTemplate: settings.credentialsTemplate,
+            eldoradoDelivery: isEldoradoDelivery(settings.eldoradoDelivery) ? settings.eldoradoDelivery : DEFAULT_ELDORADO_DELIVERY,
           },
           eldoradoPicks: eldPicks,
         })
@@ -648,7 +652,17 @@ export default function AutoClient() {
                       </button>
                     ))}
                   </div>
-                  {settings.sites !== "gameboost" && <span className="rounded border border-yellow-400 px-2 py-0.5 text-yellow-300">Eldorado offers are created PAUSED (testing)</span>}
+                  {settings.sites !== "gameboost" && (
+                    <>
+                      <label className="flex items-center gap-1 text-yellow-300">Eldorado delivery
+                        <select className="rounded bg-yellow-200 px-1 py-1 text-neutral-900" value={isEldoradoDelivery(settings.eldoradoDelivery) ? settings.eldoradoDelivery : DEFAULT_ELDORADO_DELIVERY}
+                          onChange={e => saveSettings({ eldoradoDelivery: e.target.value as EldoradoDelivery })}>
+                          {ELDORADO_ACCOUNT_DELIVERY.map(([c, t]) => <option key={c} value={c}>{t}</option>)}
+                        </select>
+                      </label>
+                      <span className="rounded border border-yellow-400 px-2 py-0.5 text-yellow-300">Eldorado offers are created PAUSED (testing)</span>
+                    </>
+                  )}
                   <span className="text-neutral-300">delivery {formatDelivery(Number(settings.deliveryDuration) || 1, settings.deliveryUnit)} · seller {settings.seller || "—"}</span>
                   <button type="button" className="underline" onClick={() => setShowSettings(v => !v)}>{showSettings ? "hide settings" : "change settings"}</button>
                 </div>
@@ -767,7 +781,7 @@ export default function AutoClient() {
                           {isOpen && (
                             <tr className="border-b border-neutral-800 bg-neutral-950/60">
                               <td colSpan={7} className="p-3">
-                                <Details row={r} onEdit={patch => edit(r.key, patch)} eldorado={wantsEldorado} delivery={{ duration: Number(settings.deliveryDuration) || 1, unit: settings.deliveryUnit }} locked={r.result?.status === "created" || r.result?.status === "duplicate" || ["dead", "duplicate", "blocked", "error"].includes(r.status)} />
+                                <Details row={r} onEdit={patch => edit(r.key, patch)} eldorado={wantsEldorado} eldoradoDelivery={ELDORADO_ACCOUNT_DELIVERY.find(([c]) => c === settings.eldoradoDelivery)?.[1] || "1 day"} locked={r.result?.status === "created" || r.result?.status === "duplicate" || ["dead", "duplicate", "blocked", "error"].includes(r.status)} />
                               </td>
                             </tr>
                           )}
@@ -786,9 +800,9 @@ export default function AutoClient() {
 }
 
 /** Eldorado's game details for this offer (yellow): filled from the FunPay page during Prepare, editable before Publish. */
-function EldoradoDetails({ row, onEdit, delivery }: { row: ResultRow; onEdit: (p: Partial<ResultRow>) => void; delivery: { duration: number; unit: Settings["deliveryUnit"] } }) {
+function EldoradoDetails({ row, onEdit, delivery }: { row: ResultRow; onEdit: (p: Partial<ResultRow>) => void; delivery: string }) {
   const p = row.eldoradoPrep
-  const checks = eldoradoChecks(row, delivery)
+  const checks = eldoradoChecks(row)
   const locked = row.eldorado?.status === "created" || row.eldorado?.status === "duplicate"
   const setAttr = (a: OfferAttribute) => {
     if (p?.status !== "ok") return
@@ -798,7 +812,7 @@ function EldoradoDetails({ row, onEdit, delivery }: { row: ResultRow; onEdit: (p
   }
   return (
     <div className="space-y-2 rounded border border-yellow-400/60 bg-yellow-950/30 p-2">
-      <p className="font-semibold text-yellow-300">Eldorado {p?.status === "ok" && <span className="font-normal">· {p.game.name}</span>} {!locked && p?.status === "ok" && <span className="font-normal text-neutral-400">(game details editable)</span>}</p>
+      <p className="font-semibold text-yellow-300">Eldorado {p?.status === "ok" && <span className="font-normal">· {p.game.name}</span>} {!locked && p?.status === "ok" && <span className="font-normal text-neutral-400">(game details editable)</span>} <span className="font-normal">· delivery {delivery}</span></p>
       {checks.length > 0 && (
         <ul className="space-y-0.5">
           {checks.map((c, i) => <li key={i} className={c.level === "error" ? "text-red-300" : c.level === "warn" ? "text-yellow-300" : "text-neutral-400"}>{c.level === "error" ? "⛔" : c.level === "warn" ? "⚠" : "ℹ"} {c.message}</li>)}
@@ -835,7 +849,7 @@ function EldoradoDetails({ row, onEdit, delivery }: { row: ResultRow; onEdit: (p
   )
 }
 
-function Details({ row, onEdit, locked, eldorado, delivery }: { row: ResultRow; onEdit: (p: Partial<ResultRow>) => void; locked: boolean; eldorado: boolean; delivery: { duration: number; unit: Settings["deliveryUnit"] } }) {
+function Details({ row, onEdit, locked, eldorado, eldoradoDelivery }: { row: ResultRow; onEdit: (p: Partial<ResultRow>) => void; locked: boolean; eldorado: boolean; eldoradoDelivery: string }) {
   const bad = badFieldsOf(row)
   const field = "w-full rounded bg-neutral-200 px-2 py-1 text-xs text-neutral-900 disabled:opacity-70"
   const tag = descriptionTag(row.seller, row.link)
@@ -883,7 +897,7 @@ function Details({ row, onEdit, locked, eldorado, delivery }: { row: ResultRow; 
         )}
       </div>
       <div className="space-y-3">
-        {eldorado && <EldoradoDetails row={row} onEdit={onEdit} delivery={delivery} />}
+        {eldorado && <EldoradoDetails row={row} onEdit={onEdit} delivery={eldoradoDelivery} />}
         {row.flags.length > 0 && (
           <div><p className="font-semibold">Checks</p>
             <ul className="space-y-0.5">

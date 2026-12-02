@@ -74,7 +74,7 @@ test("eldorado publish: link+price+seller is enough: game matched + remembered, 
   const d = f.body()!.details
   assert.equal(d.offerImages.length, 5)
   assert.equal(d.mainOfferImage.largeImage, "https://i.postimg.cc/a/0.png-l")
-  assert.equal(d.guaranteedDeliveryTime, "Hour5")
+  assert.equal(d.guaranteedDeliveryTime, "Day1", "Eldorado account offers: 20 minutes or 1 day; default 1 day")
   assert.equal(d.pricing.pricePerUnit.amount, 325)
   assert.ok(f.body()!.augmentedGame.offerAttributes.some((a: any) => a.id === "raid-level-numeric" && a.value === 62))
   assert.ok(r.warnings!.some(w => /2 image/.test(w)) && r.warnings!.some(w => /lowest value/.test(w)))
@@ -112,6 +112,9 @@ test("eldorado publish: unknown game asks once; duplicate title not created; ref
 })
 
 test("eldorado upload answer: the stored image is found in any wrapper", () => {
+  // live answer 2026-12-02: folder paths; offers store bare file names
+  assert.deepEqual(uploadedImage({ localPaths: ["/offerimages/u_Offer_1_1Small.jpeg", "/offerimages/u_Offer_1_2Large.jpeg", "/offerimages/u_Offer_1_3Original.jpeg"] }),
+    { smallImage: "u_Offer_1_1Small.jpeg", largeImage: "u_Offer_1_2Large.jpeg", originalSizeImage: "u_Offer_1_3Original.jpeg" })
   assert.deepEqual(uploadedImage({ data: { smallImage: "a", largeImage: "b", originalSizeImage: "c" } }), { smallImage: "a", largeImage: "b", originalSizeImage: "c" })
   assert.equal(uploadedImage({ ok: true }), null)
 })
@@ -160,14 +163,13 @@ test("eldorado prepare: game + required details ready for review; unknown game a
   assert.ok(p.found.includes("Level") && p.defaulted.includes("Power"))
   assert.equal((await prepareForEldorado({ ...ITEM, categoryId: "901", gameNames: ["Nope"], category: "Nope Accounts" }, f.deps)).status, "needs_game")
 
-  const checks = eldoradoChecks({ ...ITEM, title: "t".repeat(170), eldoradoPrep: p }, { duration: 4, unit: "hours" })
+  const checks = eldoradoChecks({ ...ITEM, title: "t".repeat(170), eldoradoPrep: p })
   const text = checks.map(c => c.message).join(" | ")
   assert.match(text, /shortened to 160/)
   assert.match(text, /first 5 are used/)
-  assert.match(text, /5 hours/)
   assert.match(text, /lowest value: .*Power/)
   assert.ok(!checks.some(c => c.level === "error"))
-  assert.ok(eldoradoChecks({ ...ITEM, images: [], eldoradoPrep: p }, { duration: 1, unit: "days" }).some(c => c.level === "error"))
+  assert.ok(eldoradoChecks({ ...ITEM, images: [], eldoradoPrep: p }).some(c => c.level === "error"))
 
   assert.deepEqual(validateAttributes(RAID, [{ id: "raid-level-numeric", type: "Numeric", value: 500 }]).slice(0, 1), ["Level: must be 0-100"])
   assert.ok(validateAttributes(RAID, []).some(e => /Energy is required/.test(e)))
@@ -203,6 +205,11 @@ test("eldorado request: reviewed details are parsed safely", async () => {
   assert.deepEqual(r.items[0].params, { Level: "5" })
   assert.deepEqual(r.items[0].eldorado, { gameId: "73", attributes: [{ id: "raid-level-numeric", type: "Numeric", value: 5 }, { id: "s", type: "Select", values: ["v1"] }] })
   assert.equal(r.items[0].price, 10)
+  assert.equal(r.settings.eldoradoDelivery, "Day1")
+  const fast = parseEldoradoRequest({ items: [{ ref: "a", link: "https://funpay.com/en/lots/offer?id=12345678", seller: "M", title: "Raid acc", description: "d", images: ["https://i.postimg.cc/a.png"], priceInput: "10", game: { id: 1, slug: "raid", name: "Raid" } }], settings: { deliveryDuration: 1, deliveryUnit: "days", eldoradoDelivery: "Minute20" } })
+  assert.ok(!("error" in fast) && fast.settings.eldoradoDelivery === "Minute20")
+  const bad = parseEldoradoRequest({ items: [{ ref: "a", link: "https://funpay.com/en/lots/offer?id=12345678", seller: "M", title: "Raid acc", description: "d", images: ["https://i.postimg.cc/a.png"], priceInput: "10", game: { id: 1, slug: "raid", name: "Raid" } }], settings: { deliveryDuration: 1, deliveryUnit: "days", eldoradoDelivery: "Hour5" } })
+  assert.ok("error" in bad)
   const { POST } = await import("../app/api/eldorado/prepare/route")
   assert.equal((await POST(new Request("http://localhost/x", { method: "POST", body: "{}" }))).status, 401)
 })

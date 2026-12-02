@@ -20,6 +20,15 @@ export const DELIVERY_TIMES: [string, number][] = [
   ["Day28", 40320], ["Day45", 64800], ["Day60", 86400], ["Day80", 115200], ["Day100", 144000],
 ]
 
+/** Delivery times Eldorado offers for ACCOUNT offers (user, 2026-12-02: only 20 minutes or 1 day). */
+export const ELDORADO_ACCOUNT_DELIVERY = [
+  ["Minute20", "20 minutes"],
+  ["Day1", "1 day"],
+] as const
+export type EldoradoDelivery = (typeof ELDORADO_ACCOUNT_DELIVERY)[number][0]
+export const DEFAULT_ELDORADO_DELIVERY: EldoradoDelivery = "Day1"
+export const isEldoradoDelivery = (x: unknown): x is EldoradoDelivery => ELDORADO_ACCOUNT_DELIVERY.some(([c]) => c === x)
+
 /** The shortest Eldorado delivery time that is NOT shorter than ours (never promise faster than the employee chose). */
 export function eldoradoDeliveryTime(duration: number, unit: "minutes" | "hours" | "days"): string | null {
   const mins = duration * (unit === "days" ? 1440 : unit === "hours" ? 60 : 1)
@@ -72,6 +81,8 @@ export type EldoradoOfferInput = {
   deliveryUnit: "minutes" | "hours" | "days"
   game: { gameId: string; tradeEnvironmentId?: string | null; attributeIds?: string[]; rawAttributes?: Record<string, unknown>[] }
   hasOriginalEmail?: boolean
+  /** Eldorado's own delivery time (account offers: Minute20 or Day1). Overrides the GameBoost duration/unit. */
+  deliveryCode?: EldoradoDelivery
   /** Images already stored on Eldorado (file-name objects copied from an existing offer); replaces `images`. */
   imageObjects?: EldoradoImage[]
 }
@@ -80,7 +91,7 @@ export type BuiltOffer = { ok: true; body: Record<string, unknown>; warnings: st
 
 export function buildAccountOffer(i: EldoradoOfferInput): BuiltOffer {
   if (!i.game?.gameId) return { ok: false, error: "No Eldorado game chosen for this offer" }
-  const delivery = eldoradoDeliveryTime(i.deliveryDuration, i.deliveryUnit)
+  const delivery = i.deliveryCode ?? eldoradoDeliveryTime(i.deliveryDuration, i.deliveryUnit)
   if (!delivery) return { ok: false, error: `Delivery time ${i.deliveryDuration} ${i.deliveryUnit} has no Eldorado equivalent (max 100 days)` }
   const r = roundPrice(i.price)
   if (!(r.value > 0)) return { ok: false, error: "No price" }

@@ -1,6 +1,9 @@
-import { buildAccountOffer, ELDORADO_LIMITS, type EldoradoImage } from "./offer"
+import { buildAccountOffer, DEFAULT_ELDORADO_DELIVERY, ELDORADO_LIMITS, type EldoradoDelivery, type EldoradoImage } from "./offer"
 import { fillAttributes, matchEldoradoGame, validateAttributes, type AttrSpec, type EldoradoGame, type LibraryGame, type OfferAttribute } from "./library"
 import type { PublishSettings } from "../types"
+
+/** GameBoost settings + Eldorado's own delivery time (account offers: 20 minutes or 1 day). */
+export type EldoradoSettings = PublishSettings & { eldoradoDelivery?: EldoradoDelivery }
 
 /**
  * Publish prepared offers to Eldorado (same input as GameBoost: link + price + seller, the rest is automatic):
@@ -92,7 +95,7 @@ export async function resolveEldoradoGame(item: EldoradoItem, deps: Pick<Eldorad
 const sameTitle = (a: string, b: string) => a.trim().toLowerCase().replace(/\s+/g, " ") === b.trim().toLowerCase().replace(/\s+/g, " ")
 export { sameTitle as sameEldoradoTitle }
 
-export async function publishToEldorado(items: EldoradoItem[], settings: PublishSettings, deps: EldoradoDeps, picks: Record<string, EldoradoGame> = {}): Promise<EldoradoResult[]> {
+export async function publishToEldorado(items: EldoradoItem[], settings: EldoradoSettings, deps: EldoradoDeps, picks: Record<string, EldoradoGame> = {}): Promise<EldoradoResult[]> {
   const results: EldoradoResult[] = []
   for (const item of items) {
     const r = await publishOne(item, settings, deps, picks).catch((e): EldoradoResult => ({ ref: item.ref, status: "failed", error: e instanceof Error ? e.message : String(e) }))
@@ -102,7 +105,7 @@ export async function publishToEldorado(items: EldoradoItem[], settings: Publish
   return results
 }
 
-async function publishOne(item: EldoradoItem, settings: PublishSettings, deps: EldoradoDeps, picks: Record<string, EldoradoGame>): Promise<EldoradoResult> {
+async function publishOne(item: EldoradoItem, settings: EldoradoSettings, deps: EldoradoDeps, picks: Record<string, EldoradoGame>): Promise<EldoradoResult> {
   const fail = (error: string, extra: Partial<EldoradoResult> = {}): EldoradoResult => ({ ref: item.ref, status: "failed", error, ...extra })
   const game = await resolveEldoradoGame(item, deps, picks)
   if (!game) return { ref: item.ref, status: "needs_game", error: `Pick the Eldorado game for "${item.category || item.gameNames[0] || "this category"}" (asked once, then remembered)` }
@@ -137,7 +140,7 @@ async function publishOne(item: EldoradoItem, settings: PublishSettings, deps: E
 
   const built = buildAccountOffer({
     title: item.title, description: item.description, images: [], imageObjects: images, seller: item.seller, link: item.link, price: item.price,
-    deliveryDuration: settings.deliveryDuration, deliveryUnit: settings.deliveryUnit,
+    deliveryDuration: settings.deliveryDuration, deliveryUnit: settings.deliveryUnit, deliveryCode: settings.eldoradoDelivery ?? DEFAULT_ELDORADO_DELIVERY,
     game: { gameId: game.gameId, rawAttributes: attributes },
   })
   if (!built.ok) return fail(built.error, { game, defaulted })

@@ -92,6 +92,11 @@ offers are offered for bulk deletion after confirmation. Reliability over speed:
   editor (number box / option list; required *, defaulted ones orange). The Game column shows the GameBoost game in blue and
   the Eldorado game in yellow (or a one-time picker). Only rows with eldoradoPrep ok can go to Eldorado; Publish sends the
   reviewed details and the server re-checks them against Eldorado's current spec (validateAttributes) before creating.
+  LIVE 2026-12-02: the image upload WORKS with the Seller API token. POST /api/files/me/Offer answers
+  { localPaths: ["/offerimages/<f>Small.jpeg", "/offerimages/<f>Large.jpeg", "/offerimages/<f>Original.jpeg"] }; offers store the
+  bare file names (uploadedImage() strips the folder). USER: Eldorado account offers only offer delivery 20 minutes or 1 day ->
+  own setting on /auto (yellow, next to Publish to; default 1 day; server accepts only Minute20/Day1), independent of the
+  GameBoost delivery time.
 - If FunPay blocks the server: never loop faster or rotate addresses. Plan A slower + backoff + cache; Plan B capture HTML in the employee's
   browser and send it to the app; Plan C paid fetching service (ask before spending money).
 

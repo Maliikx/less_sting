@@ -3,14 +3,15 @@ import { resolvePrice } from "../offerRules"
 import { roundPrice } from "./pricing"
 import type { EldoradoItem } from "../destinations/eldorado/destination"
 import type { EldoradoGame, OfferAttribute } from "../destinations/eldorado/library"
-import type { PublishSettings } from "../destinations/types"
+import { DEFAULT_ELDORADO_DELIVERY, isEldoradoDelivery } from "../destinations/eldorado/offer"
+import type { EldoradoSettings } from "../destinations/eldorado/destination"
 
 /**
  * POST /api/auto/eldorado body: the SAME items/settings as /api/auto/publish (same server checks: images, banned words,
  * price), plus per item the FunPay category + parameters (for the Eldorado game and details) and the user's Eldorado
  * game picks { [categoryId]: { gameId, name } }.
  */
-export function parseEldoradoRequest(body: unknown): { error: string } | { items: EldoradoItem[]; settings: PublishSettings; picks: Record<string, EldoradoGame> } {
+export function parseEldoradoRequest(body: unknown): { error: string } | { items: EldoradoItem[]; settings: EldoradoSettings; picks: Record<string, EldoradoGame> } {
   const base = parsePublishRequest(body)
   if ("error" in base) return base
   const raw = ((body as { items?: Record<string, unknown>[] }).items || []) as Record<string, unknown>[]
@@ -35,7 +36,9 @@ export function parseEldoradoRequest(body: unknown): { error: string } | { items
   const picks: Record<string, EldoradoGame> = {}
   const p = (body as { eldoradoPicks?: Record<string, { gameId?: unknown; name?: unknown }> }).eldoradoPicks
   if (p && typeof p === "object") for (const [cat, g] of Object.entries(p)) if (g && typeof g.gameId === "string" && g.gameId) picks[cat] = { gameId: g.gameId, name: String(g.name || g.gameId) }
-  return { items, settings: base.settings, picks }
+  const d = (body as { settings?: { eldoradoDelivery?: unknown } }).settings?.eldoradoDelivery
+  if (d !== undefined && !isEldoradoDelivery(d)) return { error: "Eldorado delivery time must be 20 minutes or 1 day" }
+  return { items, settings: { ...base.settings, eldoradoDelivery: isEldoradoDelivery(d) ? d : DEFAULT_ELDORADO_DELIVERY }, picks }
 }
 
 function reviewedDetails(x: unknown): EldoradoItem["eldorado"] {

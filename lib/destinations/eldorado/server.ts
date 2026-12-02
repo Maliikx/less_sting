@@ -24,8 +24,24 @@ async function getJson(url: string) {
   return res.json()
 }
 
-/** Eldorado's stored image from the upload answer, whatever wrapper it comes in. */
+/**
+ * Eldorado's stored image from the upload answer. Live answer (2026-12-02):
+ *   { localPaths: ["/offerimages/<file>Small.jpeg", "/offerimages/<file>Large.jpeg", "/offerimages/<file>Original.jpeg"] }
+ * while offers store the bare file names ("<file>Small.png"), so the folder is dropped.
+ */
 export function uploadedImage(body: unknown): EldoradoImage | null {
+  const paths = (body as { localPaths?: unknown })?.localPaths
+  if (Array.isArray(paths)) {
+    const names = paths.filter((x): x is string => typeof x === "string").map(x => x.split("/").pop() || x)
+    const pick = (re: RegExp) => names.find(n => re.test(n))
+    const original = pick(/Original\.\w+$/i), large = pick(/Large\.\w+$/i), small = pick(/Small\.\w+$/i)
+    const any = original || large || small
+    if (any) return { smallImage: small || any, largeImage: large || any, originalSizeImage: original || any }
+  }
+  return objectImage(body)
+}
+
+function objectImage(body: unknown): EldoradoImage | null {
   const seen = new Set<unknown>()
   const walk = (x: unknown): EldoradoImage | null => {
     if (!x || typeof x !== "object" || seen.has(x)) return null
