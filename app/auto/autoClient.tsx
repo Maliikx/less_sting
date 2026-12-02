@@ -13,7 +13,7 @@ import { EMPLOYEES } from "@/lib/employees"
 import { revalidate, toPublishItem, type ReviewRow } from "@/lib/auto/review"
 import {
   actionTargets, badFieldsOf, canPublishRow, isSelectable, newRow, parseFieldInput, pruneSelection, rowProblem, rowsFromPaste, rowsToPrepare,
-  selectAll, selectCreated, selectReady, type InputRow, type ResultRow,
+  selectAll, selectCreated, selectReady, publishTargets, type InputRow, type ResultRow, type Sites,
 } from "@/lib/auto/rows"
 import { diffWords, titleChanged } from "@/lib/auto/diff"
 import { defaultImageProblem } from "@/lib/auto/defaultImages"
@@ -21,6 +21,8 @@ import { descriptionTag } from "@/lib/offerRules"
 import { CREDENTIALS_MAX, DEFAULT_CREDENTIALS_TEMPLATE, formatDelivery, renderCredentials } from "@/lib/auto/credentials"
 import type { PublishResult } from "@/lib/destinations/types"
 import type { GameRef } from "@/lib/auto/games"
+import type { EldoradoResult } from "@/lib/destinations/eldorado/destination"
+import type { EldoradoGame } from "@/lib/destinations/eldorado/library"
 
 const CHUNK = 8 // /api/ai/prepare max (the server reads pages 1.5 s apart, 3 offers in flight)
 const PUBLISH_CHUNK = 5 // small calls finish well inside the function time limit (a 20-offer call timed out once)
@@ -36,10 +38,12 @@ type Settings = {
   /** Credentials message template; [delivery time] is filled from the delivery time. */
   credentialsTemplate: string
   listNow: boolean
+  /** Where Publish sends the offers. */
+  sites: Sites
 }
 const DEFAULT_SETTINGS: Settings = {
   seller: "", deliveryDuration: "1", deliveryUnit: "hours", defaultDescription: "", deliveryInstructions: "",
-  credentialsTemplate: DEFAULT_CREDENTIALS_TEMPLATE, listNow: false,
+  credentialsTemplate: DEFAULT_CREDENTIALS_TEMPLATE, listNow: false, sites: "gameboost",
 }
 const SETTINGS_KEY = "ls-auto-settings-v3"
 
@@ -295,13 +299,26 @@ export default function AutoClient() {
   /* ---- step 4: actions on ticked rows ---- */
   const targets = actionTargets(rows, selected)
 
+  const pub = publishTargets(rows, selected, settings.sites)
+
   async function publish() {
-    const list = targets.publish
-    if (!list.length) return
+    const list = pub.gameboost
+    const eld = pub.eldorado
+    if (!list.length && !eld.length) return
     const mode = settings.listNow ? "LISTED for sale right away" : "created as hidden DRAFTS"
-    if (!window.confirm(`Publish ${list.length} offer(s) to GameBoost for seller ${list[0].seller}? They will be ${mode} and logged to the sheet.`)) return
+    const parts = [
+      list.length ? `${list.length} offer(s) to GameBoost (${mode})` : "",
+      eld.length ? `${eld.length} offer(s) to Eldorado (created, then PAUSED at once: testing phase)` : "",
+    ].filter(Boolean)
+    if (!window.confirm(`Publish ${parts.join(" and ")} for seller ${(list[0] || eld[0]).seller}? Everything is logged to the sheet.`)) return
     setError(null)
     setNotice(null)
+    const gbNotice = list.length ? await publishGameBoost(list) : null
+    const eldNotice = eld.length ? await publishEldorado(eld) : null
+    setNotice([gbNotice, eldNotice].filter(Boolean).join(" ") || null)
+  }
+
+  async function publishGameBoost(list: ResultRow[]): Promise<string | null> {
     setBusy({ what: "Publishing", done: 0, total: list.length })
     let created = 0
     try {
@@ -323,13 +340,66 @@ export default function AutoClient() {
         updateRows(prev => prev.map(r => (byRef.has(r.key) ? { ...r, result: byRef.get(r.key) } : r)))
         setBusy({ what: "Publishing", done: Math.min(list.length, i + chunk.length), total: list.length })
       }
-      setNotice(`${created} offer(s) ${settings.listNow ? "listed" : "created as drafts"} on GameBoost.`)
       void refreshToday(settings.seller)
+      return `${created} offer(s) ${settings.listNow ? "listed" : "created as drafts"} on GameBoost.`
     } catch (e) {
       setError(
         `${e instanceof Error ? e.message : String(e)}. Some offers may already be on GameBoost. It is safe to press Publish again: ` +
           "offers that already exist are found by title and only their sheet row is added, they are not created twice."
       )
+      return null
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  /* ---- Eldorado: same rows, the server does game, details, images, create + pause ---- */
+  const [eldPicks, setEldPicks] = useState<Record<string, EldoradoGame>>({})
+  const [eldGames, setEldGames] = useState<EldoradoGame[] | null>(null)
+  const needsEldGame = rows.some(r => r.eldorado?.status === "needs_game")
+  useEffect(() => {
+    if (!needsEldGame || eldGames) return
+    fetch("/api/eldorado/games").then(r => r.json()).then(d => setEldGames(d.games || [])).catch(() => setEldGames([]))
+  }, [needsEldGame, eldGames])
+  function pickEldoradoGame(categoryId: string, gameId: string) {
+    const g = eldGames?.find(x => x.gameId === gameId)
+    if (!g) return
+    setEldPicks(p => ({ ...p, [categoryId]: g }))
+    updateRows(prev => prev.map(r => (r.categoryId === categoryId && r.eldorado?.status === "needs_game" ? { ...r, eldorado: undefined } : r)))
+    setNotice(`Eldorado game for this category: ${g.name}. Tick the rows and press Publish again (it is remembered from now on).`)
+  }
+
+  async function publishEldorado(list: ResultRow[]): Promise<string | null> {
+    setBusy({ what: "Publishing to Eldorado", done: 0, total: list.length })
+    const counts = { created: 0, notPaused: 0, failed: 0 }
+    try {
+      for (let i = 0; i < list.length; i += 3) {
+        const chunk = list.slice(i, i + 3)
+        const data = await postJson<{ results: EldoradoResult[] }>("/api/auto/eldorado", {
+          items: chunk.map(r => ({ ...toPublishItem(r), params: r.params || {}, category: r.category, categoryId: r.categoryId })),
+          settings: {
+            listNow: false,
+            deliveryDuration: Number(settings.deliveryDuration),
+            deliveryUnit: settings.deliveryUnit,
+            defaultDescription: settings.defaultDescription || undefined,
+            credentialsTemplate: settings.credentialsTemplate,
+          },
+          eldoradoPicks: eldPicks,
+        })
+        const byRef = new Map(data.results.map(r => [r.ref, r]))
+        for (const r of data.results) {
+          if (r.status === "created") counts.created++
+          if (r.status === "created" && !r.paused) counts.notPaused++
+          if (r.status === "failed") counts.failed++
+        }
+        updateRows(prev => prev.map(r => (byRef.has(r.key) ? { ...r, eldorado: byRef.get(r.key) } : r)))
+        setBusy({ what: "Publishing to Eldorado", done: Math.min(list.length, i + chunk.length), total: list.length })
+      }
+      if (counts.notPaused) setError(`⚠ ${counts.notPaused} Eldorado offer(s) were created but could NOT be paused: they are on sale. Pause them on Eldorado now.`)
+      return `${counts.created} offer(s) created on Eldorado (paused)${counts.failed ? `, ${counts.failed} failed (see the rows)` : ""}.`
+    } catch (e) {
+      setError(`Eldorado: ${e instanceof Error ? e.message : String(e)}. Pressing Publish again is safe: offers already on Eldorado are found by title and not created twice.`)
+      return null
     } finally {
       setBusy(null)
     }
@@ -531,6 +601,16 @@ export default function AutoClient() {
                       </button>
                     ))}
                   </div>
+                  <span className="font-semibold">to</span>
+                  <div className="flex overflow-hidden rounded-md border border-neutral-600">
+                    {([["gameboost", "GameBoost"], ["eldorado", "Eldorado"], ["both", "Both"]] as const).map(([v, t]) => (
+                      <button key={v} type="button" onClick={() => saveSettings({ sites: v })}
+                        className={`px-3 py-1.5 ${settings.sites === v ? "bg-violet-600 font-semibold" : "bg-neutral-800 text-neutral-300 hover:bg-neutral-700"}`}>
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                  {settings.sites !== "gameboost" && <span className="rounded bg-amber-800 px-2 py-0.5">Eldorado offers are created PAUSED (testing)</span>}
                   <span className="text-neutral-300">delivery {formatDelivery(Number(settings.deliveryDuration) || 1, settings.deliveryUnit)} · seller {settings.seller || "—"}</span>
                   <button type="button" className="underline" onClick={() => setShowSettings(v => !v)}>{showSettings ? "hide settings" : "change settings"}</button>
                 </div>
@@ -558,12 +638,12 @@ export default function AutoClient() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <Button variant="secondary" size="sm" onClick={() => setSelected(selectReady(rows))} disabled={!rows.some(canPublishRow)}>Select all ready ({rows.filter(canPublishRow).length})</Button>
+                <Button variant="secondary" size="sm" onClick={() => setSelected(selectReady(rows, settings.sites))} disabled={!selectReady(rows, settings.sites).size}>Select all ready ({selectReady(rows, settings.sites).size})</Button>
                 <Button variant="secondary" size="sm" onClick={() => setSelected(selectCreated(rows))} disabled={!selectCreated(rows).size}>Select created ({selectCreated(rows).size})</Button>
                 <Button variant="secondary" size="sm" onClick={() => setSelected(new Set())} disabled={!selected.size}>Select none</Button>
                 <span className="mx-1 h-5 w-px bg-neutral-600" />
-                <Button size="sm" onClick={publish} disabled={!!busy || !targets.publish.length} className="bg-sky-600 hover:bg-sky-500">
-                  Publish {settings.listNow ? "& list" : "as draft"} ({targets.publish.length})
+                <Button size="sm" onClick={publish} disabled={!!busy || !pub.count} className="bg-sky-600 hover:bg-sky-500">
+                  Publish {settings.sites === "eldorado" ? "to Eldorado" : `${settings.listNow ? "& list" : "as draft"}${settings.sites === "both" ? " + Eldorado" : ""}`} ({pub.count})
                 </Button>
                 <Button size="sm" onClick={() => setVisibility(targets.listNow, "list")} disabled={!!busy || !targets.listNow.length} className="bg-emerald-600 hover:bg-emerald-500">List now ({targets.listNow.length})</Button>
                 <Button size="sm" variant="secondary" onClick={() => setVisibility(targets.unlist, "unlist")} disabled={!!busy || !targets.unlist.length}>Back to draft ({targets.unlist.length})</Button>
@@ -596,6 +676,18 @@ export default function AutoClient() {
                               {r.result?.offerId && <div className="text-sky-300">GameBoost #{r.result.offerId}</div>}
                               {(r.result?.error || r.result?.warning) && <div className="text-red-300">{r.result.error || r.result.warning}</div>}
                               {r.actionError && <div className="text-red-300">{r.actionError}</div>}
+                              {r.eldorado && (
+                                <div onClick={e => e.stopPropagation()} className={r.eldorado.status === "created" ? (r.eldorado.paused ? "text-violet-300" : "font-bold text-red-400") : r.eldorado.status === "duplicate" ? "text-neutral-400" : "text-red-300"}>
+                                  Eldorado: {r.eldorado.status === "created" ? (r.eldorado.paused ? `paused ✓ (${r.eldorado.game?.name})` : "⚠ ON SALE, NOT PAUSED") : r.eldorado.error}
+                                  {!!r.eldorado.warnings?.length && <span className="text-amber-300"> · {r.eldorado.warnings.join(" · ")}</span>}
+                                  {r.eldorado.status === "needs_game" && r.categoryId && (
+                                    <select className="ml-1 max-w-48 rounded bg-neutral-200 px-1 text-neutral-900" defaultValue="" onChange={e => pickEldoradoGame(r.categoryId!, e.target.value)}>
+                                      <option value="" disabled>{eldGames ? "choose the Eldorado game" : "loading games…"}</option>
+                                      {(eldGames || []).map(g => <option key={g.gameId} value={g.gameId}>{g.name}</option>)}
+                                    </select>
+                                  )}
+                                </div>
+                              )}
                               {!r.result && errors[0] && <div className="text-yellow-300">⚠ {errors[0].message}{errors.length > 1 ? ` (+${errors.length - 1} more, click)` : ""}</div>}
                               {!r.result && !errors[0] && r.status !== "ready" && r.flags[0] && <div className="text-neutral-400">{r.flags[0].message}</div>}
                             </td>

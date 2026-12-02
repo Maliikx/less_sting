@@ -1,0 +1,148 @@
+/**
+ * Eldorado's public game library and per-game offer details, as used by Eldorado's own website (found in its page code
+ * 2026-12-02, checked live from the container):
+ *   GET https://www.eldorado.gg/api/library?locale=en                          -> all games/categories (gameId, category, gameName, synonymNames)
+ *   GET https://www.eldorado.gg/api/library/{gameId}/Account/attributes/offers?locale=en -> the offer details of that game
+ * The website sends details as offerAttributes [{ id, type: "Select", values: [valueId...] } | { id, type: "Numeric", value }].
+ * PURE helpers here: matching a game, filling details from the FunPay parameters. Never a fuzzy guess.
+ */
+
+export type LibraryGame = { gameId: string; category: string; gameName: string; synonymNames?: string[] | null }
+export type NumericAttr = { id: string; name: string; type: "Numeric"; isRequired?: boolean; minValue?: number; maxValue?: number; units?: string | null; precision?: number; defaultNumericValue?: number }
+export type SelectAttr = { id: string; name: string; type: "Select"; isRequired?: boolean; isMultiselect?: boolean; selectValues: { id: string; name: string }[] }
+export type AttrSpec = NumericAttr | SelectAttr
+export type OfferAttribute = { id: string; type: "Select"; values: string[] } | { id: string; type: "Numeric"; value: number }
+export type EldoradoGame = { gameId: string; name: string }
+
+export const LIBRARY_URL = "https://www.eldorado.gg/api/library?locale=en"
+export const attributesUrl = (gameId: string) => `https://www.eldorado.gg/api/library/${encodeURIComponent(gameId)}/Account/attributes/offers?locale=en`
+
+const norm = (s: string) => String(s || "").toLowerCase().replace(/&/g, " and ").replace(/[’'`]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim()
+
+/** Account games only, sorted by name (for the picker). */
+export function accountGames(library: LibraryGame[]): EldoradoGame[] {
+  return library
+    .filter(g => g.category === "Account" && g.gameId != null)
+    .map(g => ({ gameId: String(g.gameId), name: g.gameName }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** Exactly one Account game whose name or synonym equals one of the names (ignoring case/punctuation); else null. */
+export function matchEldoradoGame(names: (string | undefined)[], library: LibraryGame[]): EldoradoGame | null {
+  const wanted = names.filter(Boolean).map(n => norm(n!)).filter(Boolean)
+  if (!wanted.length) return null
+  const hits = library.filter(g => g.category === "Account" && [g.gameName, ...(g.synonymNames || [])].some(n => wanted.includes(norm(n))))
+  const ids = [...new Set(hits.map(h => String(h.gameId)))]
+  return ids.length === 1 ? { gameId: ids[0], name: hits[0].gameName } : null
+}
+
+/* ------------------------------------------------------------ details from FunPay parameters */
+
+const STOP = new Set(["of", "the", "a", "number", "amount", "count", "total", "account", "in", "on"])
+const words = (s: string) => new Set(norm(s).split(" ").map(w => w.replace(/s$/, "")).filter(w => w && !STOP.has(w)))
+
+/** The ONE parameter label whose words contain all the detail's words ("Level" ~ "Account level"); else undefined. */
+export function paramFor(name: string, params: Record<string, string>): string | undefined {
+  const exact = Object.keys(params).filter(k => norm(k) === norm(name))
+  if (exact.length === 1) return exact[0]
+  const need = words(name)
+  if (!need.size) return undefined
+  const hits = Object.keys(params).filter(k => {
+    const have = words(k)
+    return [...need].every(w => have.has(w))
+  })
+  return hits.length === 1 ? hits[0] : undefined
+}
+
+/** "15 000", "1,234", "15k", "1.5M" -> the real count (15000, 1234, 15000, 1500000). null when there is no number. */
+export function parseCount(text: string): number | null {
+  const m = String(text).replace(/(\d)[\s,](?=\d{3}\b)/g, "$1").match(/(\d+(?:\.\d+)?)\s*([kmкм])?/i)
+  if (!m) return null
+  const n = parseFloat(m[1])
+  const suf = (m[2] || "").toLowerCase()
+  return suf === "k" || suf === "к" ? n * 1e3 : suf === "m" || suf === "м" ? n * 1e6 : n
+}
+
+const unitFactor = (u?: string | null) => (u === "K" ? 1e3 : u === "M" ? 1e6 : u === "B" ? 1e9 : 1)
+
+/** Option names like "0-19", "50001+", "0-1m", "1m-5m" -> [lo, hi] in real counts. null for "Other" etc. */
+export function optionRange(name: string): [number, number] | null {
+  const s = name.toLowerCase().replace(/\s+/g, "")
+  const num = (x: string) => {
+    const m = x.match(/^(\d+(?:\.\d+)?)([km]?)$/)
+    return m ? parseFloat(m[1]) * (m[2] === "k" ? 1e3 : m[2] === "m" ? 1e6 : 1) : NaN
+  }
+  let m = s.match(/^([\d.]+[km]?)\+$/)
+  if (m && !isNaN(num(m[1]))) return [num(m[1]), Infinity]
+  m = s.match(/^([\d.]+[km]?)-([\d.]+[km]?)$/)
+  if (m) {
+    const hiSuffix = m[2].match(/[km]$/)?.[0] || ""
+    const lo = num(/[km]$/.test(m[1]) ? m[1] : m[1] + hiSuffix)
+    const hi = num(m[2])
+    if (!isNaN(lo) && !isNaN(hi)) return [lo, hi]
+  }
+  return null
+}
+
+export type FillResult = { attributes: OfferAttribute[]; defaulted: string[]; found: string[] }
+
+/**
+ * Fill the game's details from the FunPay parameters. Numbers: read and converted to the detail's unit (K, M), kept only
+ * inside the allowed range. Lists: the option whose range holds the number of the same-named detail, or the option whose
+ * name the parameter text equals/contains. Required and not found -> the LOWEST value (number = min, list = first option),
+ * reported in `defaulted` (same rule as GameBoost). Optional and not found -> left out.
+ */
+export function fillAttributes(specs: AttrSpec[], params: Record<string, string>): FillResult {
+  const out: OfferAttribute[] = []
+  const defaulted: string[] = []
+  const found: string[] = []
+  const counts = new Map<string, number>() // detail name -> real count read from the page
+  for (const s of specs.filter((x): x is NumericAttr => x.type === "Numeric")) {
+    const label = paramFor(s.name, params)
+    const count = label ? parseCount(params[label]) : null
+    const value = count === null ? null : Math.round((count / unitFactor(s.units)) * 10 ** (s.precision ?? 0)) / 10 ** (s.precision ?? 0)
+    const inRange = value !== null && value >= (s.minValue ?? -Infinity) && value <= (s.maxValue ?? Infinity)
+    if (inRange) {
+      counts.set(norm(s.name), count!)
+      out.push({ id: s.id, type: "Numeric", value: value! })
+      found.push(s.name)
+    } else if (s.isRequired) {
+      out.push({ id: s.id, type: "Numeric", value: s.minValue ?? s.defaultNumericValue ?? 0 })
+      defaulted.push(s.name)
+    }
+  }
+  for (const s of specs.filter((x): x is SelectAttr => x.type === "Select")) {
+    const opts = s.selectValues || []
+    let ids: string[] = []
+    const count = counts.get(norm(s.name)) ?? (() => {
+      const label = paramFor(s.name, params)
+      return label ? parseCount(params[label]) : null
+    })()
+    if (count !== null && count !== undefined) {
+      const hit = opts.filter(o => {
+        const r = optionRange(o.name)
+        return r && count >= r[0] && count <= r[1]
+      })
+      if (hit.length === 1) ids = [hit[0].id]
+    }
+    if (!ids.length) {
+      const label = paramFor(s.name, params)
+      if (label) {
+        const text = norm(params[label])
+        const exact = opts.filter(o => norm(o.name) === text)
+        const inside = opts.filter(o => norm(o.name).length > 2 && ` ${text} `.includes(` ${norm(o.name)} `))
+        if (exact.length === 1) ids = [exact[0].id]
+        else if (s.isMultiselect && inside.length) ids = inside.map(o => o.id)
+        else if (inside.length === 1) ids = [inside[0].id]
+      }
+    }
+    if (ids.length) {
+      out.push({ id: s.id, type: "Select", values: ids })
+      found.push(s.name)
+    } else if (s.isRequired && opts.length) {
+      out.push({ id: s.id, type: "Select", values: [opts[0].id] })
+      defaulted.push(s.name)
+    }
+  }
+  return { attributes: out, defaulted, found }
+}

@@ -1,0 +1,139 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { fillAttributes, matchEldoradoGame, optionRange, parseCount, accountGames, type AttrSpec, type LibraryGame } from "../lib/destinations/eldorado/library"
+import { publishToEldorado, type EldoradoDeps, type EldoradoItem } from "../lib/destinations/eldorado/destination"
+import { uploadedImage, logRow } from "../lib/destinations/eldorado/server"
+import { publishTargets, canEldoradoRow, type ResultRow } from "../lib/auto/rows"
+
+const LIB = JSON.parse(readFileSync("tests/fixtures/eldorado/library-accounts.json", "utf8")) as LibraryGame[]
+const RAID = JSON.parse(readFileSync("tests/fixtures/eldorado/attributes-73.json", "utf8")) as AttrSpec[]
+
+test("eldorado game: exact name or synonym of an ACCOUNT game only; never fuzzy", () => {
+  assert.deepEqual(matchEldoradoGame(["Fortnite"], LIB), { gameId: "16", name: "Fortnite" }, "Fortnite exists in 5 categories: the Account one")
+  assert.equal(matchEldoradoGame(["Raid Shadow Legends"], LIB)?.gameId, "73", "punctuation ignored")
+  assert.equal(matchEldoradoGame(["Raid"], LIB), null)
+  assert.equal(matchEldoradoGame([undefined, ""], LIB), null)
+  assert.ok(accountGames(LIB).every(g => g.gameId) && accountGames(LIB).length > 100)
+})
+
+test("eldorado details: numbers parsed and converted (K/M), ranges chosen from the number, required missing -> lowest + reported", () => {
+  assert.equal(parseCount("15 000"), 15000)
+  assert.equal(parseCount("1.5M"), 1500000)
+  assert.equal(parseCount("12k energy"), 12000)
+  assert.deepEqual(optionRange("50001+"), [50001, Infinity])
+  assert.deepEqual(optionRange("0-1m"), [0, 1e6])
+  assert.deepEqual(optionRange("0-19"), [0, 19])
+  assert.equal(optionRange("Other"), null)
+  const r = fillAttributes(RAID, { "Account level": "62", Energy: "12000", "Legendary champions": "25" })
+  const by = (id: string) => r.attributes.find(a => a.id === id)
+  assert.deepEqual(by("raid-level-numeric"), { id: "raid-level-numeric", type: "Numeric", value: 62 })
+  assert.deepEqual(by("raid-energy-numeric"), { id: "raid-energy-numeric", type: "Numeric", value: 12 }, "Energy is in K")
+  assert.deepEqual(by("raid-shadow-legends-energy"), { id: "raid-shadow-legends-energy", type: "Select", values: ["10001-20000"] })
+  assert.deepEqual(by("raid-shadow-legends-legendary-champions")?.type, "Select")
+  // every required detail is sent; the missing ones are reported
+  assert.equal(r.attributes.length, RAID.filter(a => a.isRequired).length)
+  assert.ok(r.defaulted.includes("Power") && r.defaulted.includes("Mythical Champions") && !r.defaulted.includes("Level"))
+  const none = fillAttributes(RAID, {})
+  assert.deepEqual(none.attributes.find(a => a.id === "raid-shadow-legends-energy"), { id: "raid-shadow-legends-energy", type: "Select", values: ["0-5000"] })
+})
+
+const ITEM: EldoradoItem = {
+  ref: "r1", link: "https://funpay.com/en/lots/offer?id=12345678", seller: "M", title: "Raid acc lvl 62", description: "Nice account.",
+  images: Array.from({ length: 7 }, (_, i) => `https://i.postimg.cc/a/${i}.png`), price: 325, priceInput: "x2",
+  categoryId: "900", category: "Raid: Shadow Legends Accounts", gameNames: ["RAID: Shadow Legends"], params: { Level: "62" },
+}
+
+function fakeDeps(over: Partial<EldoradoDeps> = {}) {
+  const log: string[] = []
+  const saved = new Map<string, { gameId: string; name: string }>()
+  let body: Record<string, any> | undefined
+  const deps: EldoradoDeps = {
+    library: async () => LIB,
+    attributes: async () => RAID,
+    savedGame: async c => saved.get(c) || null,
+    saveGame: async (c, g, by) => void (saved.set(c, g), log.push(`save ${c}=${g.gameId} ${by}`)),
+    findByTitle: async () => null,
+    uploadImage: async url => (log.push(`upload ${url}`), { image: { smallImage: `${url}-s`, largeImage: `${url}-l`, originalSizeImage: `${url}-o` } }),
+    createPaused: async b => ((body = b), log.push("create+pause"), { status: 201, messages: [], id: "uuid-1", paused: true }),
+    log: async (_i, r) => void log.push(`log ${r.status}`),
+    ...over,
+  }
+  return { deps, log, saved, body: () => body }
+}
+const SETTINGS = { listNow: true, deliveryDuration: 4, deliveryUnit: "hours" as const }
+
+test("eldorado publish: link+price+seller is enough: game matched + remembered, 5 images uploaded, details filled, created PAUSED, logged", async () => {
+  const f = fakeDeps()
+  const [r] = await publishToEldorado([ITEM], SETTINGS, f.deps)
+  assert.equal(r.status, "created")
+  assert.equal(r.paused, true)
+  assert.deepEqual(r.game, { gameId: "73", name: "Raid: Shadow Legends" })
+  assert.equal(f.log.filter(l => l.startsWith("upload")).length, 5, "only 5 images uploaded")
+  assert.ok(f.log.includes("save 900=73 auto") && f.log.at(-1) === "log created")
+  const d = f.body()!.details
+  assert.equal(d.offerImages.length, 5)
+  assert.equal(d.mainOfferImage.largeImage, "https://i.postimg.cc/a/0.png-l")
+  assert.equal(d.guaranteedDeliveryTime, "Hour5")
+  assert.equal(d.pricing.pricePerUnit.amount, 325)
+  assert.ok(f.body()!.augmentedGame.offerAttributes.some((a: any) => a.id === "raid-level-numeric" && a.value === 62))
+  assert.ok(r.warnings!.some(w => /2 image/.test(w)) && r.warnings!.some(w => /lowest value/.test(w)))
+})
+
+test("eldorado publish: unknown game asks once; duplicate title not created; refused upload / create / pause are reported", async () => {
+  let f = fakeDeps()
+  const unknown = await publishToEldorado([{ ...ITEM, gameNames: ["Some Game"], category: "Some Game Accounts" }], SETTINGS, f.deps)
+  assert.equal(unknown[0].status, "needs_game")
+  assert.ok(!f.log.includes("create+pause"))
+  const picked = await publishToEldorado([{ ...ITEM, gameNames: ["Some Game"] }], SETTINGS, f.deps, { "900": { gameId: "73", name: "Raid: Shadow Legends" } })
+  assert.equal(picked[0].status, "created")
+  assert.ok(f.log.includes("save 900=73 user"))
+
+  f = fakeDeps({ findByTitle: async () => ({ id: "old", state: "Paused" }) })
+  const dup = await publishToEldorado([ITEM], SETTINGS, f.deps)
+  assert.equal(dup[0].status, "duplicate")
+  assert.ok(!f.log.includes("create+pause") && f.log.includes("log duplicate"))
+
+  f = fakeDeps({ uploadImage: async () => ({ error: "Eldorado image upload HTTP 403" }) })
+  const noImg = await publishToEldorado([ITEM], SETTINGS, f.deps)
+  assert.equal(noImg[0].status, "failed")
+  assert.match(noImg[0].error!, /403/)
+  assert.ok(!f.log.includes("create+pause"))
+
+  f = fakeDeps({ createPaused: async () => ({ status: 400, messages: ["Required attribute 'Energy' is not set."] }) })
+  assert.match((await publishToEldorado([ITEM], SETTINGS, f.deps))[0].error!, /Energy/)
+
+  f = fakeDeps({ createPaused: async () => ({ status: 201, messages: [], id: "u2", paused: false, pauseError: "HTTP 500" }) })
+  const live = (await publishToEldorado([ITEM], SETTINGS, f.deps))[0]
+  assert.equal(live.status, "created")
+  assert.equal(live.paused, false)
+  assert.ok(live.warnings!.some(w => /NOT paused/.test(w)))
+  assert.equal(logRow(ITEM, live, "now")[7], "ACTIVE")
+})
+
+test("eldorado upload answer: the stored image is found in any wrapper", () => {
+  assert.deepEqual(uploadedImage({ data: { smallImage: "a", largeImage: "b", originalSizeImage: "c" } }), { smallImage: "a", largeImage: "b", originalSizeImage: "c" })
+  assert.equal(uploadedImage({ ok: true }), null)
+})
+
+test("publish targets: GameBoost and Eldorado tracked separately; a row on GameBoost can still go to Eldorado", () => {
+  const base = { status: "ready", game: { id: 1, slug: "g", name: "G" }, flags: [], defaulted: [], removed: [] } as unknown as ResultRow
+  const a = { ...base, key: "a" } as ResultRow
+  const b = { ...base, key: "b", result: { ref: "b", status: "created", offerId: 5, offerStatus: "draft" } } as ResultRow
+  const c = { ...base, key: "c", eldorado: { ref: "c", status: "created", offerId: "x", paused: true } } as ResultRow
+  const sel = new Set(["a", "b", "c"])
+  assert.deepEqual(publishTargets([a, b, c], sel, "gameboost").gameboost.map(r => r.key), ["a", "c"])
+  assert.deepEqual(publishTargets([a, b, c], sel, "eldorado").eldorado.map(r => r.key), ["a", "b"])
+  assert.equal(publishTargets([a, b, c], sel, "both").count, 3)
+  assert.equal(canEldoradoRow({ ...c, eldorado: { ref: "c", status: "needs_game" } } as ResultRow), true)
+})
+
+test("routes need a session", async () => {
+  process.env.SESSION_SECRET ||= "test-secret"
+  for (const p of ["../app/api/auto/eldorado/route"]) {
+    const { POST } = await import(p)
+    assert.equal((await POST(new Request("http://localhost/x", { method: "POST", body: "{}" }))).status, 401)
+  }
+  const { GET } = await import("../app/api/eldorado/games/route")
+  assert.equal((await GET(new Request("http://localhost/x"))).status, 401)
+})

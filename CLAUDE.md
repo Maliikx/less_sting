@@ -68,6 +68,22 @@ offers are offered for bulk deletion after confirmation. Reliability over speed:
   DECIDED (user 2026-12-02): TESTING PHASE: every Eldorado offer is PAUSED at once after creation (EldoradoClient.createPaused).
   /eldorado: Pause button for our Active offers (confirm) + one "test offer" form (create -> pause -> read back) to learn
   whether outside image links / reused Eldorado file names / which attribute shape are accepted.
+  Test 2026-12-02: create without details -> 400 "Required attribute 'Energy' is not set." (details are required per game).
+  USER (2026-12-02): Eldorado must work like GameBoost: employee enters ONLY link + price + seller, the app does the rest.
+  FOUND in Eldorado's own website code (public, checked live): GET /api/library?locale=en (all games; Account games by
+  gameName/synonymNames), GET /api/library/{gameId}/Account/attributes/offers?locale=en (details: Numeric min/max/units/
+  isRequired, Select selectValues/isMultiselect/isRequired). The website sends offerAttributes as
+  [{ id, type: "Select", values: [valueId] } | { id, type: "Numeric", value }], and uploads images with
+  POST /api/files/me/Offer (multipart field "image") -> stored image object. UNVERIFIED: whether that upload accepts the
+  Seller API token (support says "can't: offer images"); if refused, the row fails with the HTTP status (no guessing).
+  BUILT: /auto "Publish to: GameBoost | Eldorado | Both" (lib/auto/rows.ts publishTargets; the two sites are tracked separately
+  per row). POST /api/auto/eldorado -> publishToEldorado (lib/destinations/eldorado/destination.ts): game = remembered pick
+  (LS_STATE gamemap:eldorado:<funpayCategoryId>) or exact name/synonym match, else the row asks once (dropdown);
+  duplicate = same title among our Eldorado offers (not created again); details filled from the FunPay params
+  (library.ts fillAttributes: numbers converted to K/M, list option from the number's range or matching text; required and
+  missing -> lowest value, reported); first 5 images downloaded and uploaded; create -> pause; logged to the sheet's OWN tab
+  ELDORADO (env ELDORADO_SHEET_TAB; LINK|PRICE|EMPLOYEE|TITLE|NOTE|CREATED_AT|ELD_OFFER_ID|ELD_STATUS|GAME).
+  Library/details are cached per instance for 1 h (a read cache only).
 - If FunPay blocks the server: never loop faster or rotate addresses. Plan A slower + backoff + cache; Plan B capture HTML in the employee's
   browser and send it to the app; Plan C paid fetching service (ask before spending money).
 

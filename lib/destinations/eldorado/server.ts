@@ -1,0 +1,133 @@
+import { EldoradoAuth, ELDORADO_BASE, eldoradoCredentials } from "./auth"
+import { EldoradoClient, OFFERS } from "./client"
+import { attributesUrl, LIBRARY_URL, type AttrSpec, type EldoradoGame, type LibraryGame } from "./library"
+import { sameEldoradoTitle, type EldoradoDeps, type EldoradoItem, type EldoradoResult } from "./destination"
+import type { EldoradoImage } from "./offer"
+import { getStateStore, googleSheetsApi } from "../../state/index"
+import { ensureOwnTab, quoteTab } from "../../state/ownTab"
+import { nowStamp } from "../../sheets"
+
+/** Server wiring for publishToEldorado (real network, the sheet, LS_STATE). Server only. */
+
+export const ELDORADO_LOG_HEADERS = ["LINK", "PRICE", "EMPLOYEE", "TITLE", "NOTE", "CREATED_AT", "ELD_OFFER_ID", "ELD_STATUS", "GAME"]
+const IMAGE_MAX_BYTES = 10 * 1024 * 1024
+const IMAGE_TYPES = /^image\/(jpeg|jpg|png|heic|heif)$/i
+const UA = { "user-agent": "Mozilla/5.0 (compatible; LessSting/1.0)" }
+
+// Per-instance read caches (an optimisation only: a cold instance just reads again).
+const cache = globalThis as unknown as { __eldLib?: { at: number; v: LibraryGame[] }; __eldAttr?: Map<string, { at: number; v: AttrSpec[] }> }
+const FRESH_MS = 60 * 60_000
+
+async function getJson(url: string) {
+  const res = await fetch(url, { headers: { accept: "application/json", ...UA } })
+  if (!res.ok) throw new Error(`Eldorado library HTTP ${res.status}`)
+  return res.json()
+}
+
+/** Eldorado's stored image from the upload answer, whatever wrapper it comes in. */
+export function uploadedImage(body: unknown): EldoradoImage | null {
+  const seen = new Set<unknown>()
+  const walk = (x: unknown): EldoradoImage | null => {
+    if (!x || typeof x !== "object" || seen.has(x)) return null
+    seen.add(x)
+    const o = x as Record<string, unknown>
+    if (typeof o.largeImage === "string" || typeof o.originalSizeImage === "string") {
+      const any = String(o.originalSizeImage || o.largeImage || o.smallImage)
+      return { smallImage: String(o.smallImage || any), largeImage: String(o.largeImage || any), originalSizeImage: String(o.originalSizeImage || any) }
+    }
+    for (const v of Object.values(o)) {
+      const hit = walk(v)
+      if (hit) return hit
+    }
+    return null
+  }
+  return walk(body)
+}
+
+export function eldoradoServerDeps(): EldoradoDeps {
+  const creds = eldoradoCredentials()
+  if (!creds) throw new Error("Eldorado is not set up: add ELDORADO_CLIENT_ID and ELDORADO_CLIENT_SECRET in Vercel")
+  const auth = new EldoradoAuth(creds)
+  const client = new EldoradoClient(auth, (u, i) => fetch(u, i) as never)
+  const store = getStateStore()
+  const key = (cat: string) => `gamemap:eldorado:${cat}`
+
+  return {
+    async library() {
+      if (cache.__eldLib && Date.now() - cache.__eldLib.at < FRESH_MS) return cache.__eldLib.v
+      const v = ((await getJson(LIBRARY_URL)) as LibraryGame[]).map(g => ({ gameId: String(g.gameId), category: g.category, gameName: g.gameName, synonymNames: g.synonymNames }))
+      cache.__eldLib = { at: Date.now(), v }
+      return v
+    },
+    async attributes(gameId) {
+      const m = (cache.__eldAttr ||= new Map())
+      const hit = m.get(gameId)
+      if (hit && Date.now() - hit.at < FRESH_MS) return hit.v
+      const v = (await getJson(attributesUrl(gameId))) as AttrSpec[]
+      m.set(gameId, { at: Date.now(), v })
+      return v
+    },
+    async savedGame(cat) {
+      const v = (await store.get<EldoradoGame>(key(cat)))?.value
+      return v?.gameId ? { gameId: String(v.gameId), name: v.name } : null
+    },
+    async saveGame(cat, game, by) {
+      await store.set(key(cat), { gameId: game.gameId, name: game.name, by })
+    },
+    async findByTitle(title) {
+      const r = await client.call("GET", `${OFFERS}?pageIndex=1&pageSize=20&searchQuery=${encodeURIComponent(title.slice(0, 100))}`)
+      if (!r.ok) throw new Error(`Eldorado offer lookup failed (HTTP ${r.status}): ${r.messages.join("; ")}`)
+      const results = ((r.json as { results?: { id?: string; offerTitle?: string; offerState?: string; offer?: { id?: string; offerTitle?: string; offerState?: string } }[] })?.results || []).map(x => x.offer ?? x)
+      const hit = results.find(o => o.offerTitle && sameEldoradoTitle(o.offerTitle, title) && o.offerState !== "Closed")
+      return hit?.id ? { id: hit.id, state: hit.offerState } : null
+    },
+    async uploadImage(url) {
+      if (!/^https:\/\//i.test(url)) return { error: "not an https link" }
+      let blob: Blob
+      try {
+        const res = await fetch(url, { headers: UA })
+        const type = (res.headers.get("content-type") || "").split(";")[0].trim()
+        if (!res.ok) return { error: `image download HTTP ${res.status}` }
+        if (!IMAGE_TYPES.test(type)) return { error: `image type ${type || "unknown"} (Eldorado takes JPEG/PNG/HEIC)` }
+        blob = await res.blob()
+        if (blob.size > IMAGE_MAX_BYTES) return { error: "image larger than 10 MB" }
+      } catch (e) {
+        return { error: `image download failed: ${e instanceof Error ? e.message : e}` }
+      }
+      const form = new FormData()
+      form.append("image", blob, `image.${blob.type.split("/")[1] || "jpg"}`)
+      const res = await fetch(`${ELDORADO_BASE}/api/files/me/Offer`, { method: "POST", headers: { authorization: `Bearer ${await auth.token()}`, accept: "application/json" }, body: form })
+      const text = await res.text()
+      if (!res.ok) return { error: `Eldorado image upload HTTP ${res.status}${text && !text.startsWith("<") ? `: ${text.slice(0, 200)}` : ""}` }
+      let json: unknown = text
+      try {
+        json = JSON.parse(text)
+      } catch {
+        /* plain text */
+      }
+      const image = uploadedImage(json)
+      return image ? { image } : { error: `Eldorado image upload answered without an image: ${text.slice(0, 200)}` }
+    },
+    async createPaused(body) {
+      const r = await client.createPaused(body)
+      return { status: r.created.status, messages: r.created.messages, id: r.id, paused: r.paused?.ok, pauseError: r.paused && !r.paused.ok ? `HTTP ${r.paused.status} ${r.paused.messages.join("; ")}` : undefined }
+    },
+    async log(item, r) {
+      await appendEldoradoLog([logRow(item, r, nowStamp())])
+    },
+  }
+}
+
+export function logRow(item: EldoradoItem, r: EldoradoResult, now: string): string[] {
+  const note = ["auto", r.status === "duplicate" ? "already on Eldorado" : "", r.defaulted?.length ? `defaulted: ${r.defaulted.join(", ")}` : "", ...(r.warnings || [])].filter(Boolean).join(" · ")
+  return [item.link, item.priceInput, item.seller, item.title, note, now, r.offerId || "", r.status === "created" ? (r.paused ? "paused" : "ACTIVE") : r.status, r.game?.name || ""]
+}
+
+async function appendEldoradoLog(rows: string[][]) {
+  const id = process.env.GOOGLE_SHEET_ID?.trim()
+  if (!id) throw new Error("GOOGLE_SHEET_ID not set")
+  const api = googleSheetsApi(id)
+  const tab = process.env.ELDORADO_SHEET_TAB?.trim() || "ELDORADO"
+  await ensureOwnTab(api, tab, ELDORADO_LOG_HEADERS, "Set ELDORADO_SHEET_TAB to another name.")
+  await api.append(`${quoteTab(tab)}!A:I`, rows)
+}

@@ -1,0 +1,38 @@
+import { parsePublishRequest } from "./publishRequest"
+import { resolvePrice } from "../offerRules"
+import { roundPrice } from "./pricing"
+import type { EldoradoItem } from "../destinations/eldorado/destination"
+import type { EldoradoGame } from "../destinations/eldorado/library"
+import type { PublishSettings } from "../destinations/types"
+
+/**
+ * POST /api/auto/eldorado body: the SAME items/settings as /api/auto/publish (same server checks: images, banned words,
+ * price), plus per item the FunPay category + parameters (for the Eldorado game and details) and the user's Eldorado
+ * game picks { [categoryId]: { gameId, name } }.
+ */
+export function parseEldoradoRequest(body: unknown): { error: string } | { items: EldoradoItem[]; settings: PublishSettings; picks: Record<string, EldoradoGame> } {
+  const base = parsePublishRequest(body)
+  if ("error" in base) return base
+  const raw = ((body as { items?: Record<string, unknown>[] }).items || []) as Record<string, unknown>[]
+  const byRef = new Map(raw.map(r => [String(r.ref), r]))
+  const items: EldoradoItem[] = []
+  for (const it of base.items) {
+    const r = byRef.get(it.ref) || {}
+    const resolved = resolvePrice(it.priceInput, it.sourcePrice !== undefined ? String(it.sourcePrice) : undefined)
+    if (resolved.error) return { error: `${it.title.slice(0, 40)}: ${resolved.error}` }
+    const params: Record<string, string> = {}
+    if (r.params && typeof r.params === "object") for (const [k, v] of Object.entries(r.params as Record<string, unknown>)) if (typeof v === "string") params[k.slice(0, 100)] = v.slice(0, 300)
+    items.push({
+      ref: it.ref, link: it.link, seller: it.seller, title: it.title, description: it.description, images: it.images,
+      price: roundPrice(resolved.value!).value, priceInput: it.priceInput,
+      categoryId: typeof r.categoryId === "string" ? r.categoryId : undefined,
+      category: typeof r.category === "string" ? r.category : undefined,
+      gameNames: [it.game.name],
+      params,
+    })
+  }
+  const picks: Record<string, EldoradoGame> = {}
+  const p = (body as { eldoradoPicks?: Record<string, { gameId?: unknown; name?: unknown }> }).eldoradoPicks
+  if (p && typeof p === "object") for (const [cat, g] of Object.entries(p)) if (g && typeof g.gameId === "string" && g.gameId) picks[cat] = { gameId: g.gameId, name: String(g.name || g.gameId) }
+  return { items, settings: base.settings, picks }
+}

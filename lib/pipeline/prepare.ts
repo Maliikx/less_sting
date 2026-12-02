@@ -58,6 +58,8 @@ export type PreparedOffer = {
   /** Source category ("PUBG Mobile Accounts") and its id: the key for remembering the game. */
   category?: string
   categoryId?: string
+  /** The source page's parameters (label -> value): used to fill Eldorado's game details at publish. */
+  params?: Record<string, string>
   /** GameBoost game this offer goes to (null = unknown, user must pick). */
   game?: { id: number; slug: string; name: string } | null
   /** True when the images come from a linked album instead of the offer page. */
@@ -251,6 +253,7 @@ export async function prepareOffer(input: PrepareInput, deps: PrepareDeps): Prom
   base.original = { title: src.title, description: src.description }
   base.category = src.category
   base.categoryId = src.categoryId
+  base.params = src.params
   base.albumImages = !!src.imagesFrom
 
   let game = deps.game

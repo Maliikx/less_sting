@@ -3,6 +3,7 @@ import { isMultiplier } from "../offerRules"
 import { parseLine } from "./lines"
 import type { PreparedOffer } from "../pipeline/prepare"
 import type { PublishResult } from "../destinations/types"
+import type { EldoradoResult } from "../destinations/eldorado/destination"
 
 /* ------------------------------------------------------------ input rows (the 3 fields) */
 
@@ -53,7 +54,19 @@ export function rowsFromPaste(text: string, defaultPrice = ""): InputRow[] {
 
 /* ------------------------------------------------------------ results table: selection + actions */
 
-export type ResultRow = PreparedOffer & { key: string; result?: PublishResult; deleted?: boolean; busy?: boolean; actionError?: string }
+export type ResultRow = PreparedOffer & { key: string; result?: PublishResult; deleted?: boolean; busy?: boolean; actionError?: string; eldorado?: EldoradoResult }
+
+export type Sites = "gameboost" | "eldorado" | "both"
+/** Ready and not on Eldorado yet (a failed try or a missing game pick can be published again). Independent of GameBoost. */
+export const canEldoradoRow = (r: ResultRow) =>
+  r.status === "ready" && !!r.game && !r.deleted && (!r.eldorado || r.eldorado.status === "failed" || r.eldorado.status === "needs_game")
+/** Rows the Publish button sends, per site. */
+export function publishTargets(rows: ResultRow[], selected: Set<string>, sites: Sites) {
+  const sel = rows.filter(r => selected.has(r.key) && !r.busy)
+  const gameboost = sites === "eldorado" ? [] : sel.filter(canPublishRow)
+  const eldorado = sites === "gameboost" ? [] : sel.filter(canEldoradoRow)
+  return { gameboost, eldorado, count: new Set([...gameboost, ...eldorado].map(r => r.key)).size }
+}
 
 const created = (r: ResultRow) => r.result?.status === "created" && !!r.result.offerId && !r.deleted
 export const isDraft = (r: ResultRow) => created(r) && r.result!.offerStatus === "draft"
@@ -81,10 +94,11 @@ export function parseFieldInput(text: string, previous: unknown): unknown {
   return t
 }
 /** Rows that can be ticked at all: something can still be done with them. */
-export const isSelectable = (r: ResultRow) => canPublishRow(r) || created(r)
+export const isSelectable = (r: ResultRow) => canPublishRow(r) || created(r) || canEldoradoRow(r)
 
-export function selectReady(rows: ResultRow[]) {
-  return new Set(rows.filter(canPublishRow).map(r => r.key))
+export function selectReady(rows: ResultRow[], sites: Sites = "gameboost") {
+  const ok = (r: ResultRow) => (sites !== "eldorado" && canPublishRow(r)) || (sites !== "gameboost" && canEldoradoRow(r))
+  return new Set(rows.filter(ok).map(r => r.key))
 }
 export function selectCreated(rows: ResultRow[]) {
   return new Set(rows.filter(created).map(r => r.key))
