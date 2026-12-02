@@ -118,9 +118,10 @@ test("eldorado upload answer: the stored image is found in any wrapper", () => {
 
 test("publish targets: GameBoost and Eldorado tracked separately; a row on GameBoost can still go to Eldorado", () => {
   const base = { status: "ready", game: { id: 1, slug: "g", name: "G" }, flags: [], defaulted: [], removed: [] } as unknown as ResultRow
-  const a = { ...base, key: "a" } as ResultRow
-  const b = { ...base, key: "b", result: { ref: "b", status: "created", offerId: 5, offerStatus: "draft" } } as ResultRow
-  const c = { ...base, key: "c", eldorado: { ref: "c", status: "created", offerId: "x", paused: true } } as ResultRow
+  const a = { ...base, key: "a", eldoradoPrep: { ref: "a", status: "ok" } } as unknown as ResultRow
+  const b = { ...base, key: "b", eldoradoPrep: { ref: "b", status: "ok" }, result: { ref: "b", status: "created", offerId: 5, offerStatus: "draft" } } as ResultRow
+  const prep = { ref: "x", status: "ok" } as any
+  const c = { ...base, key: "c", eldoradoPrep: prep, eldorado: { ref: "c", status: "created", offerId: "x", paused: true } } as ResultRow
   const sel = new Set(["a", "b", "c"])
   assert.deepEqual(publishTargets([a, b, c], sel, "gameboost").gameboost.map(r => r.key), ["a", "c"])
   assert.deepEqual(publishTargets([a, b, c], sel, "eldorado").eldorado.map(r => r.key), ["a", "b"])
@@ -144,4 +145,64 @@ test("eldorado title lookup: short plain-word searches (Eldorado refuses long se
   assert.ok(q.every(x => x.length <= 40 && !/[🔵+,]/u.test(x)))
   assert.equal(q[0], "380 Ancient 36 27 4 Ninja 20 Legy level")
   assert.ok(q.length >= 2 && q.at(-1)!.length <= 10)
+})
+
+test("eldorado prepare: game + required details ready for review; unknown game asks; checks show Eldorado's rules", async () => {
+  const { prepareForEldorado } = await import("../lib/destinations/eldorado/destination")
+  const { eldoradoChecks } = await import("../lib/auto/eldoradoChecks")
+  const { validateAttributes } = await import("../lib/destinations/eldorado/library")
+  const f = fakeDeps()
+  const p = await prepareForEldorado(ITEM, f.deps)
+  assert.equal(p.status, "ok")
+  if (p.status !== "ok") return
+  assert.equal(p.game.gameId, "73")
+  assert.deepEqual(validateAttributes(p.specs, p.attributes), [], "every required detail is there and valid")
+  assert.ok(p.found.includes("Level") && p.defaulted.includes("Power"))
+  assert.equal((await prepareForEldorado({ ...ITEM, categoryId: "901", gameNames: ["Nope"], category: "Nope Accounts" }, f.deps)).status, "needs_game")
+
+  const checks = eldoradoChecks({ ...ITEM, title: "t".repeat(170), eldoradoPrep: p }, { duration: 4, unit: "hours" })
+  const text = checks.map(c => c.message).join(" | ")
+  assert.match(text, /shortened to 160/)
+  assert.match(text, /first 5 are used/)
+  assert.match(text, /5 hours/)
+  assert.match(text, /lowest value: .*Power/)
+  assert.ok(!checks.some(c => c.level === "error"))
+  assert.ok(eldoradoChecks({ ...ITEM, images: [], eldoradoPrep: p }, { duration: 1, unit: "days" }).some(c => c.level === "error"))
+
+  assert.deepEqual(validateAttributes(RAID, [{ id: "raid-level-numeric", type: "Numeric", value: 500 }]).slice(0, 1), ["Level: must be 0-100"])
+  assert.ok(validateAttributes(RAID, []).some(e => /Energy is required/.test(e)))
+  assert.ok(validateAttributes(RAID, [{ id: "raid-shadow-legends-level", type: "Select", values: ["nope"] }]).some(e => /choose one/.test(e)))
+})
+
+test("eldorado publish: details reviewed on the page are used (checked against Eldorado's spec), broken ones never sent", async () => {
+  const { prepareForEldorado } = await import("../lib/destinations/eldorado/destination")
+  let f = fakeDeps()
+  const p = await prepareForEldorado(ITEM, f.deps)
+  if (p.status !== "ok") throw new Error("prep")
+  const edited = p.attributes.map(a => (a.id === "raid-power-numeric" ? { ...a, value: 4.5 } : a))
+  const [ok] = await publishToEldorado([{ ...ITEM, eldorado: { gameId: "73", attributes: edited } }], SETTINGS, f.deps)
+  assert.equal(ok.status, "created")
+  assert.ok(f.body()!.augmentedGame.offerAttributes.some((a: any) => a.id === "raid-power-numeric" && a.value === 4.5))
+  f = fakeDeps()
+  const [bad] = await publishToEldorado([{ ...ITEM, eldorado: { gameId: "73", attributes: [] } }], SETTINGS, f.deps)
+  assert.equal(bad.status, "failed")
+  assert.match(bad.error!, /Energy is required/)
+  assert.ok(!f.log.includes("create+pause"))
+})
+
+test("eldorado request: reviewed details are parsed safely", async () => {
+  const { parseEldoradoRequest } = await import("../lib/auto/eldoradoRequest")
+  const r = parseEldoradoRequest({
+    items: [{ ref: "a", link: "https://funpay.com/en/lots/offer?id=12345678", seller: "M", title: "Raid acc", description: "d", images: ["https://i.postimg.cc/a.png"], priceInput: "10",
+      game: { id: 1, slug: "raid", name: "Raid" }, params: { Level: "5", x: 3 }, categoryId: "900",
+      eldorado: { gameId: "73", attributes: [{ id: "raid-level-numeric", type: "Numeric", value: 5 }, { id: "bad" }, { id: "s", type: "Select", values: ["v1"] }] } }],
+    settings: { deliveryDuration: 1, deliveryUnit: "days" },
+  })
+  assert.ok(!("error" in r))
+  if ("error" in r) return
+  assert.deepEqual(r.items[0].params, { Level: "5" })
+  assert.deepEqual(r.items[0].eldorado, { gameId: "73", attributes: [{ id: "raid-level-numeric", type: "Numeric", value: 5 }, { id: "s", type: "Select", values: ["v1"] }] })
+  assert.equal(r.items[0].price, 10)
+  const { POST } = await import("../app/api/eldorado/prepare/route")
+  assert.equal((await POST(new Request("http://localhost/x", { method: "POST", body: "{}" }))).status, 401)
 })

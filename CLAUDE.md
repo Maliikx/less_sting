@@ -84,6 +84,14 @@ offers are offered for bulk deletion after confirmation. Reliability over speed:
   missing -> lowest value, reported); first 5 images downloaded and uploaded; create -> pause; logged to the sheet's OWN tab
   ELDORADO (env ELDORADO_SHEET_TAB; LINK|PRICE|EMPLOYEE|TITLE|NOTE|CREATED_AT|ELD_OFFER_ID|ELD_STATUS|GAME).
   Library/details are cached per instance for 1 h (a read cache only).
+  USER (2026-12-02): offers must be PREPARED to Eldorado's requirements too, mainly the game details; UI colours: Eldorado =
+  YELLOW, GameBoost = BLUE. BUILT: when Eldorado/Both is chosen, /auto calls POST /api/eldorado/prepare (public library only,
+  no login) per row -> row.eldoradoPrep { game, specs, attributes, defaulted } (prepareForEldorado). The row details show a
+  yellow "Eldorado" panel: Eldorado's checks (lib/auto/eldoradoChecks.ts: details valid, lowest-value ones, title > 160,
+  description > 2000, > 5 images, delivery mapped to the next longer option, no images) and EVERY detail of the game as an
+  editor (number box / option list; required *, defaulted ones orange). The Game column shows the GameBoost game in blue and
+  the Eldorado game in yellow (or a one-time picker). Only rows with eldoradoPrep ok can go to Eldorado; Publish sends the
+  reviewed details and the server re-checks them against Eldorado's current spec (validateAttributes) before creating.
 - If FunPay blocks the server: never loop faster or rotate addresses. Plan A slower + backoff + cache; Plan B capture HTML in the employee's
   browser and send it to the app; Plan C paid fetching service (ask before spending money).
 

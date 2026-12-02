@@ -2,7 +2,7 @@ import { parsePublishRequest } from "./publishRequest"
 import { resolvePrice } from "../offerRules"
 import { roundPrice } from "./pricing"
 import type { EldoradoItem } from "../destinations/eldorado/destination"
-import type { EldoradoGame } from "../destinations/eldorado/library"
+import type { EldoradoGame, OfferAttribute } from "../destinations/eldorado/library"
 import type { PublishSettings } from "../destinations/types"
 
 /**
@@ -29,10 +29,23 @@ export function parseEldoradoRequest(body: unknown): { error: string } | { items
       category: typeof r.category === "string" ? r.category : undefined,
       gameNames: [it.game.name],
       params,
+      eldorado: reviewedDetails(r.eldorado),
     })
   }
   const picks: Record<string, EldoradoGame> = {}
   const p = (body as { eldoradoPicks?: Record<string, { gameId?: unknown; name?: unknown }> }).eldoradoPicks
   if (p && typeof p === "object") for (const [cat, g] of Object.entries(p)) if (g && typeof g.gameId === "string" && g.gameId) picks[cat] = { gameId: g.gameId, name: String(g.name || g.gameId) }
   return { items, settings: base.settings, picks }
+}
+
+function reviewedDetails(x: unknown): EldoradoItem["eldorado"] {
+  const e = x as { gameId?: unknown; attributes?: unknown } | undefined
+  if (!e || typeof e.gameId !== "string" || !Array.isArray(e.attributes)) return undefined
+  const attributes = (e.attributes as Record<string, unknown>[]).slice(0, 60).flatMap((a): OfferAttribute[] => {
+    if (typeof a?.id !== "string") return []
+    if (a.type === "Numeric" && typeof a.value === "number") return [{ id: a.id, type: "Numeric" as const, value: a.value }]
+    if (a.type === "Select" && Array.isArray(a.values)) return [{ id: a.id, type: "Select" as const, values: (a.values as unknown[]).map(String).slice(0, 50) }]
+    return []
+  })
+  return { gameId: e.gameId, attributes }
 }

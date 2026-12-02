@@ -44,14 +44,10 @@ export function uploadedImage(body: unknown): EldoradoImage | null {
   return walk(body)
 }
 
-export function eldoradoServerDeps(): EldoradoDeps {
-  const creds = eldoradoCredentials()
-  if (!creds) throw new Error("Eldorado is not set up: add ELDORADO_CLIENT_ID and ELDORADO_CLIENT_SECRET in Vercel")
-  const auth = new EldoradoAuth(creds)
-  const client = new EldoradoClient(auth, (u, i) => fetch(u, i) as never)
+/** Public library + details and the remembered game picks: no Eldorado login needed (used by Prepare). */
+export function eldoradoLibraryDeps(): Pick<EldoradoDeps, "library" | "attributes" | "savedGame" | "saveGame"> {
   const store = getStateStore()
   const key = (cat: string) => `gamemap:eldorado:${cat}`
-
   return {
     async library() {
       if (cache.__eldLib && Date.now() - cache.__eldLib.at < FRESH_MS) return cache.__eldLib.v
@@ -74,6 +70,17 @@ export function eldoradoServerDeps(): EldoradoDeps {
     async saveGame(cat, game, by) {
       await store.set(key(cat), { gameId: game.gameId, name: game.name, by })
     },
+  }
+}
+
+export function eldoradoServerDeps(): EldoradoDeps {
+  const creds = eldoradoCredentials()
+  if (!creds) throw new Error("Eldorado is not set up: add ELDORADO_CLIENT_ID and ELDORADO_CLIENT_SECRET in Vercel")
+  const auth = new EldoradoAuth(creds)
+  const client = new EldoradoClient(auth, (u, i) => fetch(u, i) as never)
+
+  return {
+    ...eldoradoLibraryDeps(),
     async findByTitle(title) {
       // Eldorado refuses long search text ("input too big"): search a short start of the title, compare full titles here.
       let r: Awaited<ReturnType<typeof client.call>> | undefined

@@ -146,3 +146,35 @@ export function fillAttributes(specs: AttrSpec[], params: Record<string, string>
   }
   return { attributes: out, defaulted, found }
 }
+
+/** Problems with details before sending: unknown field/value ids, out-of-range numbers, required ones missing. */
+export function validateAttributes(specs: AttrSpec[], attrs: OfferAttribute[]): string[] {
+  const errors: string[] = []
+  const byId = new Map(specs.map(s => [s.id, s]))
+  for (const a of attrs) {
+    const s = byId.get(a.id)
+    if (!s) { errors.push(`unknown detail ${a.id}`); continue }
+    if (s.type === "Numeric") {
+      const v = (a as { value?: unknown }).value
+      if (typeof v !== "number" || !Number.isFinite(v)) errors.push(`${s.name}: not a number`)
+      else if ((s.minValue !== undefined && v < s.minValue) || (s.maxValue !== undefined && v > s.maxValue)) errors.push(`${s.name}: must be ${s.minValue}-${s.maxValue}${s.units ? ` ${s.units}` : ""}`)
+    } else {
+      const vals = (a as { values?: unknown }).values
+      const ok = new Set(s.selectValues.map(o => o.id))
+      if (!Array.isArray(vals) || !vals.length || vals.some(v => !ok.has(String(v)))) errors.push(`${s.name}: choose one of the listed options`)
+      else if (!s.isMultiselect && vals.length > 1) errors.push(`${s.name}: only one option allowed`)
+    }
+  }
+  const have = new Set(attrs.map(a => a.id))
+  for (const s of specs) if (s.isRequired && !have.has(s.id)) errors.push(`${s.name} is required`)
+  return errors
+}
+
+/** "Level: 62", "Energy: 10001-20000" for the review table. */
+export function describeAttribute(specs: AttrSpec[], a: OfferAttribute): string {
+  const s = specs.find(x => x.id === a.id)
+  if (!s) return a.id
+  if (a.type === "Numeric") return `${s.name}: ${a.value}${s.type === "Numeric" && s.units ? s.units : ""}`
+  const names = a.values.map(v => (s.type === "Select" ? s.selectValues.find(o => o.id === v)?.name : v) || v)
+  return `${s.name}: ${names.join(", ")}`
+}

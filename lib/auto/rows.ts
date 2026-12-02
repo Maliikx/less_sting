@@ -3,7 +3,7 @@ import { isMultiplier } from "../offerRules"
 import { parseLine } from "./lines"
 import type { PreparedOffer } from "../pipeline/prepare"
 import type { PublishResult } from "../destinations/types"
-import type { EldoradoResult } from "../destinations/eldorado/destination"
+import type { EldoradoPrep, EldoradoResult } from "../destinations/eldorado/destination"
 
 /* ------------------------------------------------------------ input rows (the 3 fields) */
 
@@ -54,12 +54,12 @@ export function rowsFromPaste(text: string, defaultPrice = ""): InputRow[] {
 
 /* ------------------------------------------------------------ results table: selection + actions */
 
-export type ResultRow = PreparedOffer & { key: string; result?: PublishResult; deleted?: boolean; busy?: boolean; actionError?: string; eldorado?: EldoradoResult }
+export type ResultRow = PreparedOffer & { key: string; result?: PublishResult; deleted?: boolean; busy?: boolean; actionError?: string; eldorado?: EldoradoResult; eldoradoPrep?: EldoradoPrep }
 
 export type Sites = "gameboost" | "eldorado" | "both"
-/** Ready and not on Eldorado yet (a failed try or a missing game pick can be published again). Independent of GameBoost. */
+/** Ready, prepared for Eldorado (game + details), and not on Eldorado yet (a failed try can be published again). Independent of GameBoost. */
 export const canEldoradoRow = (r: ResultRow) =>
-  r.status === "ready" && !!r.game && !r.deleted && (!r.eldorado || r.eldorado.status === "failed" || r.eldorado.status === "needs_game")
+  r.status === "ready" && !!r.game && !r.deleted && r.eldoradoPrep?.status === "ok" && (!r.eldorado || r.eldorado.status === "failed" || r.eldorado.status === "needs_game")
 /** Rows the Publish button sends, per site. */
 export function publishTargets(rows: ResultRow[], selected: Set<string>, sites: Sites) {
   const sel = rows.filter(r => selected.has(r.key) && !r.busy)

@@ -1,5 +1,5 @@
 import { buildAccountOffer, ELDORADO_LIMITS, type EldoradoImage } from "./offer"
-import { fillAttributes, matchEldoradoGame, type AttrSpec, type EldoradoGame, type LibraryGame } from "./library"
+import { fillAttributes, matchEldoradoGame, validateAttributes, type AttrSpec, type EldoradoGame, type LibraryGame, type OfferAttribute } from "./library"
 import type { PublishSettings } from "../types"
 
 /**
@@ -24,6 +24,30 @@ export type EldoradoItem = {
   category?: string
   gameNames: string[]
   params: Record<string, string>
+  /** Details reviewed (and maybe edited) on the page after Prepare. Used when they are for the same game; checked first. */
+  eldorado?: { gameId: string; attributes: OfferAttribute[] }
+}
+
+/** Prepared for Eldorado during Prepare: the game, its details (spec) and the values filled from the page. */
+export type EldoradoPrep =
+  | { ref: string; status: "ok"; game: EldoradoGame; specs: AttrSpec[]; attributes: OfferAttribute[]; defaulted: string[]; found: string[] }
+  | { ref: string; status: "needs_game"; message: string }
+  | { ref: string; status: "error"; message: string }
+
+export async function prepareForEldorado(
+  item: Pick<EldoradoItem, "ref" | "categoryId" | "category" | "gameNames" | "params">,
+  deps: Pick<EldoradoDeps, "library" | "attributes" | "savedGame" | "saveGame">,
+  picks: Record<string, EldoradoGame> = {}
+): Promise<EldoradoPrep> {
+  try {
+    const game = await resolveEldoradoGame(item as EldoradoItem, deps, picks)
+    if (!game) return { ref: item.ref, status: "needs_game", message: `Pick the Eldorado game for "${item.category || item.gameNames[0] || "this category"}" (asked once, then remembered)` }
+    const specs = await deps.attributes(game.gameId)
+    const f = fillAttributes(specs, item.params)
+    return { ref: item.ref, status: "ok", game, specs, attributes: f.attributes, defaulted: [...new Set(f.defaulted)], found: f.found }
+  } catch (e) {
+    return { ref: item.ref, status: "error", message: `Eldorado details could not be loaded: ${e instanceof Error ? e.message : e}` }
+  }
 }
 
 export type EldoradoResult = {
@@ -86,8 +110,20 @@ async function publishOne(item: EldoradoItem, settings: PublishSettings, deps: E
   const existing = await deps.findByTitle(item.title)
   if (existing) return { ref: item.ref, status: "duplicate", offerId: existing.id, game, error: `Already on Eldorado (${existing.state || "offer"} with the same title): not created again` }
 
-  const filled = fillAttributes(await deps.attributes(game.gameId), item.params)
-  const defaulted = [...new Set(filled.defaulted)]
+  const specs = await deps.attributes(game.gameId)
+  let attributes: OfferAttribute[]
+  let defaulted: string[]
+  if (item.eldorado && item.eldorado.gameId === game.gameId) {
+    // reviewed on the page: checked against Eldorado's current spec, never sent broken
+    const problems = validateAttributes(specs, item.eldorado.attributes)
+    if (problems.length) return fail(`Eldorado game details: ${problems.join("; ")}`, { game })
+    attributes = item.eldorado.attributes
+    defaulted = []
+  } else {
+    const filled = fillAttributes(specs, item.params)
+    attributes = filled.attributes
+    defaulted = [...new Set(filled.defaulted)]
+  }
 
   const images: EldoradoImage[] = []
   const imageErrors: string[] = []
@@ -102,7 +138,7 @@ async function publishOne(item: EldoradoItem, settings: PublishSettings, deps: E
   const built = buildAccountOffer({
     title: item.title, description: item.description, images: [], imageObjects: images, seller: item.seller, link: item.link, price: item.price,
     deliveryDuration: settings.deliveryDuration, deliveryUnit: settings.deliveryUnit,
-    game: { gameId: game.gameId, rawAttributes: filled.attributes },
+    game: { gameId: game.gameId, rawAttributes: attributes },
   })
   if (!built.ok) return fail(built.error, { game, defaulted })
   const warnings = [...built.warnings]
