@@ -10,7 +10,7 @@ import { ELDORADO_BASE, type EldoradoAuth, type FetchLike } from "./auth"
 
 export const EXPLORE = {
   "my-offers": (q: URLSearchParams) => `/api/v1/account-management/me/offers?pageIndex=1&pageSize=10${q.get("gameId") ? `&gameId=${encodeURIComponent(q.get("gameId")!)}` : ""}`,
-  "public-offers": (q: URLSearchParams) => `/api/v1/account-management/offers?pageIndex=1&pageSize=5&gameId=${encodeURIComponent(q.get("gameId") || "")}`,
+  "public-offers": (q: URLSearchParams) => `/api/v1/account-management/offers?category=Account&pageIndex=1&pageSize=5&gameId=${encodeURIComponent(q.get("gameId") || "")}`,
   "csv-example": (q: URLSearchParams) => `/api/offerUser/me/csvUploadExample?category=Account&gameId=${encodeURIComponent(q.get("gameId") || "")}`,
   eligibility: () => `/api/v1/orders/me/seller-api-eligibility`,
 } as const
@@ -22,6 +22,7 @@ type Offer = {
   id?: string; gameId?: string; gameCategoryTitle?: string; offerState?: string; offerTitle?: string
   pricePerUnit?: { amount?: number; currency?: string }; guaranteedDeliveryTime?: string
   tradeEnvironmentValues?: Prop[]; offerAttributeIdValues?: Prop[]; mainOfferImage?: Img; offerImages?: Img[]
+  attributes?: { id?: string; name?: string; type?: string; value?: unknown; units?: string | null; values?: { id?: string; name?: string }[] }[]
 }
 
 /** The parts of an offer that matter for building ours (no buyer or account data). */
@@ -37,6 +38,11 @@ export function offerSummary(o: Offer) {
     delivery: o.guaranteedDeliveryTime,
     tradeEnvironment: props(o.tradeEnvironmentValues),
     attributes: props(o.offerAttributeIdValues),
+    details: (o.attributes || []).map(a =>
+      a.type === "Select"
+        ? `${a.name} = ${(a.values || []).map(v => `${v.name} [value id ${v.id}]`).join(", ")} (list, field id ${a.id})`
+        : `${a.name} = ${String(a.value)}${a.units ? ` ${a.units}` : ""} (number, field id ${a.id})`
+    ),
     mainImage: o.mainOfferImage,
     images: (o.offerImages || []).length,
   }

@@ -70,8 +70,10 @@ export type EldoradoOfferInput = {
   price: number
   deliveryDuration: number
   deliveryUnit: "minutes" | "hours" | "days"
-  game: { gameId: string; tradeEnvironmentId?: string | null; attributeIds?: string[] }
+  game: { gameId: string; tradeEnvironmentId?: string | null; attributeIds?: string[]; rawAttributes?: Record<string, unknown>[] }
   hasOriginalEmail?: boolean
+  /** Images already stored on Eldorado (file-name objects copied from an existing offer); replaces `images`. */
+  imageObjects?: EldoradoImage[]
 }
 
 export type BuiltOffer = { ok: true; body: Record<string, unknown>; warnings: string[]; price: number } | { ok: false; error: string }
@@ -84,7 +86,9 @@ export function buildAccountOffer(i: EldoradoOfferInput): BuiltOffer {
   if (!(r.value > 0)) return { ok: false, error: "No price" }
   const title = fitTitle(i.title)
   if (!title) return { ok: false, error: "No title" }
-  const pics = pickImages(i.images)
+  const pics = i.imageObjects?.length
+    ? { main: i.imageObjects[0], all: i.imageObjects.slice(0, ELDORADO_LIMITS.images), dropped: Math.max(0, i.imageObjects.length - ELDORADO_LIMITS.images) }
+    : pickImages(i.images)
   if (!pics.main) return { ok: false, error: "No images" }
   const desc = fitDescription(i.description, i.seller, i.link)
   const warnings: string[] = []
@@ -93,7 +97,8 @@ export function buildAccountOffer(i: EldoradoOfferInput): BuiltOffer {
   if (pics.dropped > 0) warnings.push(`${pics.dropped} image(s) left out (Eldorado allows ${ELDORADO_LIMITS.images})`)
   const augmentedGame: Record<string, unknown> = { gameId: i.game.gameId, category: "Account" }
   if (i.game.tradeEnvironmentId) augmentedGame.tradeEnvironmentId = i.game.tradeEnvironmentId
-  if (i.game.attributeIds?.length) augmentedGame.offerAttributes = i.game.attributeIds.map(id => ({ id }))
+  if (i.game.rawAttributes?.length) augmentedGame.offerAttributes = i.game.rawAttributes
+  else if (i.game.attributeIds?.length) augmentedGame.offerAttributes = i.game.attributeIds.map(id => ({ id }))
   return {
     ok: true,
     price: r.value,

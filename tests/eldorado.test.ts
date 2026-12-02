@@ -141,3 +141,45 @@ test("eldorado explore: GET only; offers summarised; route needs a session", asy
   const { GET } = await import("../app/api/eldorado/explore/route")
   assert.equal((await GET(new Request("http://localhost/api/eldorado/explore?what=my-offers"))).status, 401)
 })
+
+test("eldorado client: create is ALWAYS followed by a pause (testing phase); swagger header only on a retry", async () => {
+  const { EldoradoClient } = await import("../lib/destinations/eldorado/client")
+  const calls: string[] = []
+  let first = true
+  const fetcher: FetchLike = async (url, init) => {
+    if (url.endsWith("/token")) return reply(200, JSON.stringify({ accessToken: "tok-aaaaaaaaaaaa" }))
+    calls.push(`${init?.method} ${url.replace("https://www.eldorado.gg", "")}${init?.headers?.swagger ? " +swagger" : ""}`)
+    if (init?.method === "POST" && first) {
+      first = false
+      return reply(400, '{"messages":["The swagger header is required"]}')
+    }
+    if (init?.method === "POST") return reply(201, JSON.stringify({ id: "11111111-2222-3333-4444-555555555555" }))
+    return reply(200, "")
+  }
+  const c = new EldoradoClient(new EldoradoAuth(CREDS, fetcher), fetcher)
+  const r = await c.createPaused({ details: {} })
+  assert.equal(r.id, "11111111-2222-3333-4444-555555555555")
+  assert.deepEqual(calls, [
+    "POST /api/v1/account-management/me/offers",
+    "POST /api/v1/account-management/me/offers +swagger",
+    "PUT /api/v1/account-management/me/offers/11111111-2222-3333-4444-555555555555/pause",
+  ])
+  assert.ok(r.paused?.ok)
+  const failed = await new EldoradoClient(new EldoradoAuth(CREDS, fetcher), async u => (u.endsWith("/token") ? reply(200, JSON.stringify({ accessToken: "tok-aaaaaaaaaaaa" })) : reply(400, '{"messages":["Title is required"]}'))).createPaused({})
+  assert.equal(failed.id, undefined)
+  assert.deepEqual(failed.created.messages, ["Title is required"])
+})
+
+test("eldorado: images already on Eldorado (file names) can be reused; details summary shows field + value ids", async () => {
+  const { buildAccountOffer } = await import("../lib/destinations/eldorado/offer")
+  const { offerSummary } = await import("../lib/destinations/eldorado/explore")
+  const im = { smallImage: "u_Offer_1Small.png", largeImage: "u_Offer_1Large.png", originalSizeImage: "u_Offer_1Original.png" }
+  const r = buildAccountOffer({ title: "t", description: "d", images: [], imageObjects: [im], seller: "M", link: "x/12345678", price: 5, deliveryDuration: 1, deliveryUnit: "days", game: { gameId: "73", rawAttributes: [{ id: "level-05" }] } })
+  assert.ok(r.ok && (r.body as any).details.mainOfferImage === im && (r.body as any).augmentedGame.offerAttributes[0].id === "level-05")
+  const s = offerSummary({ attributes: [{ id: "raid-shadow-legends-level", name: "Level", type: "Select", values: [{ id: "level-05", name: "0-5" }] }, { id: "raid-level-numeric", name: "Level", type: "Numeric", value: 1 }] })
+  assert.deepEqual(s.details, ["Level = 0-5 [value id level-05] (list, field id raid-shadow-legends-level)", "Level = 1 (number, field id raid-level-numeric)"])
+  for (const p of ["../app/api/eldorado/pause/route", "../app/api/eldorado/test-offer/route"]) {
+    const { POST } = await import(p)
+    assert.equal((await POST(new Request("http://localhost/x", { method: "POST", body: "{}" }))).status, 401)
+  }
+})

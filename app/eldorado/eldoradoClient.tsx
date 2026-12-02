@@ -32,6 +32,13 @@ function Explore() {
       setBusy("")
     }
   }
+  const pause = async (offerId: string) => {
+    if (!confirm("Pause this offer on Eldorado? It stops being for sale.")) return
+    const res = await fetch("/api/eldorado/pause", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ offerId }) })
+    const j = await res.json()
+    alert(j.ok ? "Paused." : `Not paused: ${j.error || (j.messages || []).join("; ") || `HTTP ${j.status}`}`)
+    if (j.ok) go("my-offers")
+  }
   return (
     <div className="space-y-2 border-t border-neutral-500 pt-4 text-sm">
       <h3 className="font-semibold">Look at Eldorado data (read-only)</h3>
@@ -46,6 +53,15 @@ function Explore() {
         <div className="space-y-2">
           {out.error && <p className="rounded bg-red-950/60 p-2 text-red-200">{out.error}</p>}
           {out.path && <p className="font-mono text-xs">HTTP {out.status} GET {out.path}</p>}
+          {out.path?.includes("/me/offers") &&
+            out.offers
+              ?.filter(o => o.state === "Active")
+              .map(o => (
+                <div key={String(o.id)} className="flex items-center gap-2 rounded bg-amber-950/60 p-2">
+                  <span>⚠ On sale: <b>{String(o.title)}</b> ({String(o.price)})</span>
+                  <Button size="sm" onClick={() => pause(String(o.id))}>Pause</Button>
+                </div>
+              ))}
           {!!out.offers?.length && <pre className="max-h-96 overflow-auto rounded bg-neutral-900 p-2 text-xs">{JSON.stringify(out.offers, null, 1)}</pre>}
           {out.raw && (
             <details>
@@ -54,6 +70,51 @@ function Explore() {
             </details>
           )}
           <p className="text-neutral-300">Send a screenshot or copy of this to Claude.</p>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** ONE live test offer: created, paused at once, read back (testing phase). */
+function TestOffer() {
+  const [f, setF] = useState({ title: "Test offer - do not buy", description: "Test listing, paused.", price: "999", gameId: "73", imageUrl: "", copyImagesFrom: "", attributes: "" })
+  const [out, setOut] = useState<Record<string, unknown> | null>(null)
+  const [busy, setBusy] = useState(false)
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
+  const run = async () => {
+    if (!confirm("Create ONE real offer on Eldorado? It is paused straight away, then read back.")) return
+    setBusy(true)
+    try {
+      const res = await fetch("/api/eldorado/test-offer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...f, price: Number(f.price) }) })
+      setOut(await res.json())
+    } catch {
+      setOut({ error: "Could not reach the server" })
+    } finally {
+      setBusy(false)
+    }
+  }
+  const pause = out?.pause as { ok?: boolean } | undefined
+  const input = "w-full rounded bg-neutral-800 px-2 py-1"
+  return (
+    <div className="space-y-2 border-t border-neutral-500 pt-4 text-sm">
+      <h3 className="font-semibold">Test: create one offer (paused at once)</h3>
+      <p className="text-neutral-300">Use either an image link (e.g. postimg) OR the id of one of your Eldorado offers to reuse its images.</p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label>Title<input className={input} value={f.title} onChange={set("title")} /></label>
+        <label>Price (USD)<input className={input} value={f.price} onChange={set("price")} /></label>
+        <label>Eldorado game id<input className={input} value={f.gameId} onChange={set("gameId")} /></label>
+        <label>Image link (https)<input className={input} value={f.imageUrl} onChange={set("imageUrl")} /></label>
+        <label>…or reuse images of my offer (id)<input className={input} value={f.copyImagesFrom} onChange={set("copyImagesFrom")} /></label>
+        <label>Game details (JSON, optional)<input className={input} value={f.attributes} onChange={set("attributes")} placeholder='[{"id":"level-05"}]' /></label>
+      </div>
+      <label className="block">Description<textarea className={input} value={f.description} onChange={set("description")} /></label>
+      <Button onClick={run} disabled={busy}>{busy ? "Creating…" : "Create test offer (paused)"}</Button>
+      {out && (
+        <div className="space-y-2">
+          {!!out.offerId && !!pause && !pause.ok && <p className="rounded bg-red-700 p-2 font-bold">⚠ Created but NOT paused: it is on sale. Pause it on Eldorado now.</p>}
+          <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded bg-neutral-900 p-2 text-xs">{JSON.stringify(out, null, 1)}</pre>
+          <p className="text-neutral-300">Send this to Claude.</p>
         </div>
       )}
     </div>
@@ -128,6 +189,7 @@ export default function EldoradoClient() {
             </div>
           )}
           <Explore />
+          <TestOffer />
         </CardContent>
       </Card>
     </section>

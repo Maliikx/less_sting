@@ -61,6 +61,13 @@ offers are offered for bulk deletion after confirmation. Reliability over speed:
   "Swager request"` as required on every call (looks like a Swagger artifact; reads are tried without it first).
   Built (pure, tested, NOT wired to any POST yet): lib/destinations/eldorado/offer.ts (buildAccountOffer: 160/2000 limits,
   5 images, delivery time rounded UP, seller tag, rounded USD price), explore.ts + GET /api/eldorado/explore (read-only).
+  FOUND 2026-12-02 (user's own manual test offer, game 73 = Raid Shadow Legends, + public listing read from the container):
+  images on EVERY offer are Eldorado-hosted FILE NAMES ("<userId>_Offer_<time>_<n>Small.png"), uploaded via the website; main image
+  + up to 4 offerImages. Game details come back as `attributes`: Select (field id e.g. raid-shadow-legends-level, value id
+  level-05) and Numeric (raid-level-numeric, value, units). The public listing needs category=Account with gameId.
+  DECIDED (user 2026-12-02): TESTING PHASE: every Eldorado offer is PAUSED at once after creation (EldoradoClient.createPaused).
+  /eldorado: Pause button for our Active offers (confirm) + one "test offer" form (create -> pause -> read back) to learn
+  whether outside image links / reused Eldorado file names / which attribute shape are accepted.
 - If FunPay blocks the server: never loop faster or rotate addresses. Plan A slower + backoff + cache; Plan B capture HTML in the employee's
   browser and send it to the app; Plan C paid fetching service (ask before spending money).
 
