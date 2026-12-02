@@ -75,8 +75,13 @@ export function eldoradoServerDeps(): EldoradoDeps {
       await store.set(key(cat), { gameId: game.gameId, name: game.name, by })
     },
     async findByTitle(title) {
-      const r = await client.call("GET", `${OFFERS}?pageIndex=1&pageSize=20&searchQuery=${encodeURIComponent(title.slice(0, 100))}`)
-      if (!r.ok) throw new Error(`Eldorado offer lookup failed (HTTP ${r.status}): ${r.messages.join("; ")}`)
+      // Eldorado refuses long search text ("input too big"): search a short start of the title, compare full titles here.
+      let r: Awaited<ReturnType<typeof client.call>> | undefined
+      for (const q of searchQueries(title)) {
+        r = await client.call("GET", `${OFFERS}?pageIndex=1&pageSize=50&searchQuery=${encodeURIComponent(q)}`)
+        if (r.ok || !(r.status === 400 && /too big|too long/i.test(r.text))) break
+      }
+      if (!r || !r.ok) throw new Error(`Eldorado offer lookup failed (HTTP ${r?.status}): ${r?.messages.join("; ")}`)
       const results = ((r.json as { results?: { id?: string; offerTitle?: string; offerState?: string; offer?: { id?: string; offerTitle?: string; offerState?: string } }[] })?.results || []).map(x => x.offer ?? x)
       const hit = results.find(o => o.offerTitle && sameEldoradoTitle(o.offerTitle, title) && o.offerState !== "Closed")
       return hit?.id ? { id: hit.id, state: hit.offerState } : null
@@ -116,6 +121,19 @@ export function eldoradoServerDeps(): EldoradoDeps {
       await appendEldoradoLog([logRow(item, r, nowStamp())])
     },
   }
+}
+
+/** Shorter and shorter starts of the title, cut at a word, made of plain words only (emoji/symbols dropped). */
+export function searchQueries(title: string): string[] {
+  const plain = title.replace(/[^\p{L}\p{N}\s]+/gu, " ").replace(/\s+/g, " ").trim()
+  const out: string[] = []
+  for (const max of [40, 20, 10]) {
+    let q = plain.slice(0, max)
+    if (plain.length > max && q.includes(" ")) q = q.slice(0, q.lastIndexOf(" "))
+    q = q.trim()
+    if (q && !out.includes(q)) out.push(q)
+  }
+  return out.length ? out : [title.slice(0, 10)]
 }
 
 export function logRow(item: EldoradoItem, r: EldoradoResult, now: string): string[] {

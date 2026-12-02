@@ -137,3 +137,11 @@ test("routes need a session", async () => {
   const { GET } = await import("../app/api/eldorado/games/route")
   assert.equal((await GET(new Request("http://localhost/x"))).status, 401)
 })
+
+test("eldorado title lookup: short plain-word searches (Eldorado refuses long search text)", async () => {
+  const { searchQueries } = await import("../lib/destinations/eldorado/server")
+  const q = searchQueries("🔵380+ Ancient 🟣36 🔴27 🟡4 Ninja + 20 Legy, level 70, lots of champions and more")
+  assert.ok(q.every(x => x.length <= 40 && !/[🔵+,]/u.test(x)))
+  assert.equal(q[0], "380 Ancient 36 27 4 Ninja 20 Legy level")
+  assert.ok(q.length >= 2 && q.at(-1)!.length <= 10)
+})
