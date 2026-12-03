@@ -86,6 +86,21 @@ export function optionRange(name: string): [number, number] | null {
 
 export type FillResult = { attributes: OfferAttribute[]; defaulted: string[]; found: string[] }
 
+/**
+ * Other words sellers use for a detail (user, 2026-12-03: "29 HYPERS" = Hypercharge). Keyed by the detail's base name,
+ * lower case. Used for the title/description text and the FunPay parameter labels. Add words here as they show up.
+ */
+export const DETAIL_SYNONYMS: Record<string, string[]> = {
+  hypercharge: ["hyper", "hypers", "hypercharges"],
+  trophies: ["cups", "trophy"],
+  brawlers: ["fighters"],
+  "legendary skins": ["legendaries"],
+  heirloom: ["heirlooms", "relic", "relics"],
+}
+
+/** The detail's base name and its synonyms, normalised. */
+export const namesFor = (name: string) => [norm(baseName(name)), ...(DETAIL_SYNONYMS[norm(baseName(name))] || []).map(norm)].filter(Boolean)
+
 /** "Heirloom Count" -> "Heirloom", "Legendary Skins Count" -> "Legendary Skins" (the list and number versions of one detail). */
 export const baseName = (name: string) => String(name).replace(/\b(count|numeric|amount|number of|total)\b/gi, " ").replace(/\s+/g, " ").trim() || name
 
@@ -99,12 +114,17 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
  */
 export function textCount(name: string, text?: string): number | null {
   if (!text) return null
-  const parts = norm(baseName(name)).split(" ").filter(Boolean)
-  if (!parts.length) return null
-  const nameRe = parts.map((w, i) => (i === parts.length - 1 ? `${esc(w.replace(/s$/, ""))}(?:e?s)?` : esc(w))).join("[\\s_-]+")
+  const names = namesFor(name)
+  const nameRe = names
+    .map(n => n.split(" ").filter(Boolean))
+    .filter(p => p.length)
+    .map(parts => parts.map((w, i) => (i === parts.length - 1 ? `${esc(w.replace(/s$/, ""))}(?:e?s)?` : esc(w))).join("[\\s_-]+"))
+    .join("|")
+  if (!nameRe) return null
+  const nameGroup = `(?:${nameRe})`
   // same line only; at most one word between ("2 Universal Heirlooms")
-  const before = new RegExp(String.raw`(?<![\w.])${NUM}\+?[ \t]*(?:x[ \t]*)?(?:[a-z]+[ \t]+)?${nameRe}\b`, "gi")
-  const after = new RegExp(String.raw`\b${nameRe}[ \t]*[:\-–=]?[ \t]*${NUM}(?![\w.])`, "gi")
+  const before = new RegExp(String.raw`(?<![\w.])${NUM}\+?[ \t]*(?:x[ \t]*)?(?:[a-z]+[ \t]+)?${nameGroup}\b`, "gi")
+  const after = new RegExp(String.raw`\b${nameGroup}[ \t]*[:\-–=]?[ \t]*${NUM}(?![\w.])`, "gi")
   const seen = new Set<number>()
   for (const re of [before, after]) for (const m of text.matchAll(re)) {
     const n = parseCount(`${m[1].replace(/[,\u00a0\u202f]/g, "")}${m[2] || ""}`)
@@ -135,7 +155,7 @@ export function fillAttributes(specs: AttrSpec[], params: Record<string, string>
   const defaulted: string[] = []
   const found: string[] = []
   const countOf = (name: string): number | null => {
-    const label = paramFor(name, params) ?? paramFor(baseName(name), params)
+    const label = paramFor(name, params) ?? paramFor(baseName(name), params) ?? namesFor(name).slice(1).map(n => paramFor(n, params)).find(Boolean)
     const fromParam = label ? parseCount(params[label]) : null
     return fromParam ?? textCount(name, text)
   }

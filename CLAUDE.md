@@ -113,6 +113,8 @@ offers are offered for bulk deletion after confirmation. Reliability over speed:
   each lane = that site's own status, game, id and message (lib/auto/lanes.ts, pure + tested); a per-site summary bar;
   Publish button says how many go where; GameBoost-only actions grouped in a blue box; row details = shared text/images on
   the left, a yellow Eldorado panel and a blue GameBoost panel on the right.
+  USER 2026-12-03: "29 HYPERS" = Hypercharge -> DETAIL_SYNONYMS in library.ts (hypercharge: hyper(s); trophies: cups;
+  brawlers: fighters; heirloom: relic(s); legendary skins: legendaries), used for text and FunPay labels; add words there.
 - If FunPay blocks the server: never loop faster or rotate addresses. Plan A slower + backoff + cache; Plan B capture HTML in the employee's
   browser and send it to the app; Plan C paid fetching service (ask before spending money).
 
@@ -204,6 +206,12 @@ duplicate-title check), signed session cookie, `proxy.ts` auth for all `/api` ro
   phrases match longest-first; leftover empty/unmatched brackets and repeated emoji are tidied. Descriptions: sentences where the
   shop speaks as "we/our" ("seller talk") and shop marketing ("here you will find", "great prices", "how does the deal work"...)
   are dropped; lines left without letters ("1.") are dropped. Checked on real Fortnite offer 82035328 (almost all marketing).
+- USER 2026-12-03 (live offer 69567283, fixture tests/fixtures/real/69567283.html): a how-to-buy / rules SECTION is dropped
+  whole: heading ("How it works", "Safety Rules", "Purchase process", "Instructions", "Warranty", "Правила"...) + the
+  numbered/bulleted/emoji lines under it, up to a plain sentence, a "Label: value" game-detail line or another heading.
+  New seller-policy sentences: "immediately/automatically receive", "receive your (email) login/password/data", "pay for
+  the item", "don't use cheats / share your data...". An "If ... / After ..." part left after a refund clause is cut is
+  dropped too ("policy leftover"). Checked on all saved real offers: only 2 more sentences removed, both seller instructions.
 - GameBoost list fields: a template can describe "x" and "x.*" (item with options); `normalizeSpecs` merges them into ONE array
   field and `shapeAccountData` never sends "x.*" keys and always sends lists as lists (live 422 "linkable_platforms.0 is invalid").
   Cached game specs use key `gameprofile:v2:<id>`.

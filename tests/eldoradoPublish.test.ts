@@ -275,3 +275,12 @@ test("imgur-only offer: blocked for GameBoost, goes to Eldorado (screenshots upl
   assert.equal(eldoradoLane(bad).label, "check")
   assert.match(eldoradoLane(bad).note!, /429/)
 })
+
+test("user 2026-12-03: '29 HYPERS' = Hypercharge, '15685 CUPS' = Trophies (synonyms)", async () => {
+  const { textCount } = await import("../lib/destinations/eldorado/library")
+  const t = "💎15685 CUPS💎29 HYPERS💎EVIL GENIE"
+  assert.equal(textCount("Hypercharge", t), 29)
+  assert.equal(textCount("Trophies", t), 15685)
+  const brawl = [{ type: "Numeric", id: "brawl-stars-hypercharge-numeric", name: "Hypercharge", isRequired: true, minValue: 0, maxValue: 110 }] as AttrSpec[]
+  assert.deepEqual(fillAttributes(brawl, { Trophies: "15685" }, t).attributes, [{ id: "brawl-stars-hypercharge-numeric", type: "Numeric", value: 29 }])
+})
