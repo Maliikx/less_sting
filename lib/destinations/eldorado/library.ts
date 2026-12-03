@@ -78,7 +78,7 @@ export function optionRange(name: string): [number, number] | null {
   if (m) {
     const hiSuffix = m[2].match(/[km]$/)?.[0] || ""
     const lo = num(/[km]$/.test(m[1]) ? m[1] : m[1] + hiSuffix)
-    const hi = num(m[2])
+    const hi = num(m[2]) // gaps such as 19,500 between "10K-19K" and "20K-29K" are handled by optionForCount
     if (!isNaN(lo) && !isNaN(hi)) return [lo, hi]
   }
   return null
@@ -86,24 +86,67 @@ export function optionRange(name: string): [number, number] | null {
 
 export type FillResult = { attributes: OfferAttribute[]; defaulted: string[]; found: string[] }
 
+/** "Heirloom Count" -> "Heirloom", "Legendary Skins Count" -> "Legendary Skins" (the list and number versions of one detail). */
+export const baseName = (name: string) => String(name).replace(/\b(count|numeric|amount|number of|total)\b/gi, " ").replace(/\s+/g, " ").trim() || name
+
+// thousands with "," or a non-breaking space ("15 000"); a plain space is NOT joined ("Level 30 100 skins")
+const NUM = String.raw`(\d{1,3}(?:[,\u00a0\u202f]\d{3})+|\d+(?:\.\d+)?)[ \t]*([kKmM](?![a-zA-Z]))?`
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
 /**
- * Fill the game's details from the FunPay parameters. Numbers: read and converted to the detail's unit (K, M), kept only
- * inside the allowed range. Lists: the option whose range holds the number of the same-named detail, or the option whose
- * name the parameter text equals/contains. Required and not found -> the LOWEST value (number = min, list = first option),
- * reported in `defaulted` (same rule as GameBoost). Optional and not found -> left out.
+ * A count written in the title/description next to the detail's name: "354 Legendary Skins", "10 Heirlooms",
+ * "2 Universal Heirlooms", "Level 636", "Level: 741". Only when every mention gives the SAME number (never a guess).
  */
-export function fillAttributes(specs: AttrSpec[], params: Record<string, string>): FillResult {
+export function textCount(name: string, text?: string): number | null {
+  if (!text) return null
+  const parts = norm(baseName(name)).split(" ").filter(Boolean)
+  if (!parts.length) return null
+  const nameRe = parts.map((w, i) => (i === parts.length - 1 ? `${esc(w.replace(/s$/, ""))}(?:e?s)?` : esc(w))).join("[\\s_-]+")
+  // same line only; at most one word between ("2 Universal Heirlooms")
+  const before = new RegExp(String.raw`(?<![\w.])${NUM}\+?[ \t]*(?:x[ \t]*)?(?:[a-z]+[ \t]+)?${nameRe}\b`, "gi")
+  const after = new RegExp(String.raw`\b${nameRe}[ \t]*[:\-–=]?[ \t]*${NUM}(?![\w.])`, "gi")
+  const seen = new Set<number>()
+  for (const re of [before, after]) for (const m of text.matchAll(re)) {
+    const n = parseCount(`${m[1].replace(/[,\u00a0\u202f]/g, "")}${m[2] || ""}`)
+    if (n !== null) seen.add(n)
+  }
+  return seen.size === 1 ? [...seen][0] : null
+}
+
+/** The option whose range holds the count; gaps between ranges ("10K-19K", "20K-29K") belong to the lower one. */
+export function optionForCount(opts: { id: string; name: string }[], count: number): { id: string; name: string } | null {
+  const ranged = opts.map(o => ({ o, r: optionRange(o.name) })).filter((x): x is { o: { id: string; name: string }; r: [number, number] } => !!x.r).sort((a, b) => a.r[0] - b.r[0])
+  let pick: (typeof ranged)[number] | undefined
+  for (const x of ranged) if (x.r[0] <= count) pick = x
+  if (!pick) return null
+  const next = ranged[ranged.indexOf(pick) + 1]
+  return count <= pick.r[1] || (next && count < next.r[0]) ? pick.o : null
+}
+
+/**
+ * Fill the game's details from the FunPay parameters, then the title/description text. Numbers: read and converted to the
+ * detail's unit (K, M), kept only inside the allowed range. Lists: the option whose range holds the number of the
+ * same detail (list and number versions share a name, "Heirloom" ~ "Heirloom Count"), or the option the parameter
+ * text names. Required and not found -> the LOWEST value (number = min, list = first option), reported in `defaulted`
+ * (same rule as GameBoost). Optional and not found -> left out.
+ */
+export function fillAttributes(specs: AttrSpec[], params: Record<string, string>, text?: string): FillResult {
   const out: OfferAttribute[] = []
   const defaulted: string[] = []
   const found: string[] = []
-  const counts = new Map<string, number>() // detail name -> real count read from the page
+  const countOf = (name: string): number | null => {
+    const label = paramFor(name, params) ?? paramFor(baseName(name), params)
+    const fromParam = label ? parseCount(params[label]) : null
+    return fromParam ?? textCount(name, text)
+  }
+  const counts = new Map<string, number>() // base name -> real count
   for (const s of specs.filter((x): x is NumericAttr => x.type === "Numeric")) {
-    const label = paramFor(s.name, params)
-    const count = label ? parseCount(params[label]) : null
-    const value = count === null ? null : Math.round((count / unitFactor(s.units)) * 10 ** (s.precision ?? 0)) / 10 ** (s.precision ?? 0)
+    const count = countOf(s.name)
+    const p = 10 ** (s.precision ?? 0)
+    const value = count === null ? null : Math.round((count / unitFactor(s.units)) * p) / p
     const inRange = value !== null && value >= (s.minValue ?? -Infinity) && value <= (s.maxValue ?? Infinity)
     if (inRange) {
-      counts.set(norm(s.name), count!)
+      counts.set(norm(baseName(s.name)), count!)
       out.push({ id: s.id, type: "Numeric", value: value! })
       found.push(s.name)
     } else if (s.isRequired) {
@@ -114,23 +157,17 @@ export function fillAttributes(specs: AttrSpec[], params: Record<string, string>
   for (const s of specs.filter((x): x is SelectAttr => x.type === "Select")) {
     const opts = s.selectValues || []
     let ids: string[] = []
-    const count = counts.get(norm(s.name)) ?? (() => {
-      const label = paramFor(s.name, params)
-      return label ? parseCount(params[label]) : null
-    })()
+    const count = counts.get(norm(baseName(s.name))) ?? countOf(s.name)
     if (count !== null && count !== undefined) {
-      const hit = opts.filter(o => {
-        const r = optionRange(o.name)
-        return r && count >= r[0] && count <= r[1]
-      })
-      if (hit.length === 1) ids = [hit[0].id]
+      const hit = optionForCount(opts, count)
+      if (hit) ids = [hit.id]
     }
     if (!ids.length) {
       const label = paramFor(s.name, params)
       if (label) {
-        const text = norm(params[label])
-        const exact = opts.filter(o => norm(o.name) === text)
-        const inside = opts.filter(o => norm(o.name).length > 2 && ` ${text} `.includes(` ${norm(o.name)} `))
+        const t = norm(params[label])
+        const exact = opts.filter(o => norm(o.name) === t)
+        const inside = opts.filter(o => norm(o.name).length > 2 && ` ${t} `.includes(` ${norm(o.name)} `))
         if (exact.length === 1) ids = [exact[0].id]
         else if (s.isMultiselect && inside.length) ids = inside.map(o => o.id)
         else if (inside.length === 1) ids = [inside[0].id]
@@ -144,7 +181,7 @@ export function fillAttributes(specs: AttrSpec[], params: Record<string, string>
       defaulted.push(s.name)
     }
   }
-  return { attributes: out, defaulted, found }
+  return { attributes: out, defaulted: [...new Set(defaulted)], found: [...new Set(found)] }
 }
 
 /** Problems with details before sending: unknown field/value ids, out-of-range numbers, required ones missing. */

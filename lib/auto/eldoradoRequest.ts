@@ -12,7 +12,11 @@ import type { EldoradoSettings } from "../destinations/eldorado/destination"
  * game picks { [categoryId]: { gameId, name } }.
  */
 export function parseEldoradoRequest(body: unknown): { error: string } | { items: EldoradoItem[]; settings: EldoradoSettings; picks: Record<string, EldoradoGame> } {
-  const base = parsePublishRequest(body)
+  // Eldorado does not need the GameBoost game: a placeholder passes the shared checks (images, banned words, price).
+  const withGame = body && typeof body === "object" && Array.isArray((body as { items?: unknown }).items)
+    ? { ...(body as object), items: ((body as { items: Record<string, unknown>[] }).items).map(forSharedChecks) }
+    : body
+  const base = parsePublishRequest(withGame)
   if ("error" in base) return base
   const raw = ((body as { items?: Record<string, unknown>[] }).items || []) as Record<string, unknown>[]
   const byRef = new Map(raw.map(r => [String(r.ref), r]))
@@ -24,11 +28,12 @@ export function parseEldoradoRequest(body: unknown): { error: string } | { items
     const params: Record<string, string> = {}
     if (r.params && typeof r.params === "object") for (const [k, v] of Object.entries(r.params as Record<string, unknown>)) if (typeof v === "string") params[k.slice(0, 100)] = v.slice(0, 300)
     items.push({
-      ref: it.ref, link: it.link, seller: it.seller, title: it.title, description: it.description, images: it.images,
+      ref: it.ref, link: it.link, seller: it.seller, title: it.title, description: it.description,
+      images: Array.isArray(r.images) ? (r.images as unknown[]).filter((u): u is string => typeof u === "string" && /^https:\/\//i.test(u)).slice(0, 10) : it.images,
       price: roundPrice(resolved.value!).value, priceInput: it.priceInput,
       categoryId: typeof r.categoryId === "string" ? r.categoryId : undefined,
       category: typeof r.category === "string" ? r.category : undefined,
-      gameNames: [it.game.name],
+      gameNames: it.game.id > 0 ? [it.game.name] : [],
       params,
       eldorado: reviewedDetails(r.eldorado),
     })
@@ -51,4 +56,13 @@ function reviewedDetails(x: unknown): EldoradoItem["eldorado"] {
     return []
   })
   return { gameId: e.gameId, attributes }
+}
+
+/** Eldorado differs from GameBoost in two shared checks: no GameBoost game needed, imgur screenshots allowed (uploaded). */
+function forSharedChecks(it: Record<string, unknown>) {
+  if (!it || typeof it !== "object") return it
+  const out: Record<string, unknown> = { ...it }
+  if (!out.game) out.game = { id: -1, slug: "eldorado-only", name: String(it.category || "") }
+  if (Array.isArray(it.images)) out.images = (it.images as unknown[]).map(u => (typeof u === "string" && /^https:\/\/([\w-]+\.)*imgur\.com\//i.test(u) ? "https://eldorado-upload.invalid/imgur.png" : u))
+  return out
 }

@@ -10,10 +10,10 @@ import NavBar from "../navBar"
 import ProgressToast, { NoticeToast, ProgressToastStack } from "@/components/progressToast"
 import { aiLimitNotices, type AiUsageLite, type Notice } from "@/lib/auto/aiNotices"
 import { EMPLOYEES } from "@/lib/employees"
-import { revalidate, toPublishItem, type ReviewRow } from "@/lib/auto/review"
+import { eldoradoItemOf, revalidate, toPublishItem, type ReviewRow } from "@/lib/auto/review"
 import {
   actionTargets, badFieldsOf, canPublishRow, isSelectable, newRow, parseFieldInput, pruneSelection, rowProblem, rowsFromPaste, rowsToPrepare,
-  selectAll, selectCreated, selectReady, publishTargets, type InputRow, type ResultRow, type Sites,
+  selectAll, selectCreated, selectReady, publishTargets, eldoradoImages, type InputRow, type ResultRow, type Sites,
 } from "@/lib/auto/rows"
 import { diffWords, titleChanged } from "@/lib/auto/diff"
 import { defaultImageProblem } from "@/lib/auto/defaultImages"
@@ -24,6 +24,7 @@ import type { GameRef } from "@/lib/auto/games"
 import type { EldoradoPrep, EldoradoResult } from "@/lib/destinations/eldorado/destination"
 import { describeAttribute, type OfferAttribute } from "@/lib/destinations/eldorado/library"
 import { eldoradoChecks } from "@/lib/auto/eldoradoChecks"
+import { eldoradoLane, gameboostLane, laneSummary, type Lane, type LaneTone } from "@/lib/auto/lanes"
 import { DEFAULT_ELDORADO_DELIVERY, ELDORADO_ACCOUNT_DELIVERY, isEldoradoDelivery, type EldoradoDelivery } from "@/lib/destinations/eldorado/offer"
 import type { EldoradoGame } from "@/lib/destinations/eldorado/library"
 
@@ -54,27 +55,6 @@ const SETTINGS_KEY = "ls-auto-settings-v3"
 /** Site colours: GameBoost blue, Eldorado yellow. */
 const SITE_CLS: Record<Sites, string> = { gameboost: "bg-sky-600 text-white", eldorado: "bg-yellow-400 text-black", both: "bg-gradient-to-r from-sky-600 to-yellow-400 text-black" }
 
-const STATUS: Record<string, { label: string; cls: string; help: string }> = {
-  ready: { label: "ready", cls: "bg-green-700", help: "Checked and cleaned. Can be published." },
-  needs_review: { label: "check", cls: "bg-yellow-700", help: "Something needs you (see the yellow note). Fix it in the row details." },
-  duplicate: { label: "duplicate", cls: "bg-neutral-600", help: "The same title is already in the sheet or earlier in this batch." },
-  dead: { label: "dead", cls: "bg-neutral-700", help: "The offer no longer exists on FunPay." },
-  blocked: { label: "blocked", cls: "bg-red-800", help: "FunPay did not answer. Try again later." },
-  error: { label: "error", cls: "bg-red-700", help: "The page could not be read." },
-  draft: { label: "draft", cls: "bg-blue-700", help: "Created on GameBoost, hidden (not for sale)." },
-  listed: { label: "listed", cls: "bg-emerald-600", help: "On sale on GameBoost." },
-  deleted: { label: "deleted", cls: "bg-neutral-700 line-through", help: "Deleted from GameBoost; sheet row marked deleted." },
-  failed: { label: "publish failed", cls: "bg-red-700", help: "GameBoost or the sheet refused it (see the red note)." },
-}
-
-function statusOf(r: ResultRow) {
-  if (r.deleted) return "deleted"
-  if (r.result?.status === "created") return r.result.offerStatus === "listed" ? "listed" : "draft"
-  if (r.result?.status === "duplicate") return "duplicate"
-  if (r.result?.status === "failed") return "failed"
-  return r.status
-}
-
 async function postJson<T>(url: string, body: unknown): Promise<T> {
   const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
   const data = await res.json().catch(() => ({}))
@@ -94,6 +74,39 @@ function Steps({ at }: { at: number }) {
         </li>
       ))}
     </ol>
+  )
+}
+
+const TONE: Record<LaneTone, string> = {
+  ready: "bg-green-700", check: "bg-amber-600 text-black", done: "bg-emerald-600", fail: "bg-red-700", muted: "bg-neutral-600", busy: "bg-neutral-700 animate-pulse", alert: "bg-red-600 animate-pulse font-bold",
+}
+const SITE_NAME: Record<"gameboost" | "eldorado", string> = { gameboost: "GameBoost", eldorado: "Eldorado" }
+
+/** What ONE site will do / did with the offer: status chip, its game, its id, and its own message. */
+function LaneCell({ lane, site, extra }: { lane: Lane; site: "gameboost" | "eldorado"; extra?: React.ReactNode }) {
+  const accent = site === "gameboost" ? "text-sky-400" : "text-yellow-300"
+  return (
+    <div className="space-y-0.5">
+      <div className="flex flex-wrap items-center gap-1">
+        <span className={`whitespace-nowrap rounded px-1.5 py-0.5 ${TONE[lane.tone]}`}>{lane.label}</span>
+        {lane.id && <span className={`font-mono ${accent}`} title={`${SITE_NAME[site]} offer id`}>{lane.id}</span>}
+        {extra}
+      </div>
+      {lane.game && <div className={`truncate ${accent}`} title={`${SITE_NAME[site]} game`}>{lane.game}</div>}
+      {lane.note && <div className={`line-clamp-3 ${lane.tone === "fail" || lane.tone === "alert" ? "text-red-300" : lane.tone === "check" ? "text-amber-200" : "text-neutral-400"}`} title={lane.note}>{lane.note}</div>}
+    </div>
+  )
+}
+
+/** Counts per status for one site, in its colour. */
+function SiteSummary({ site, counts }: { site: "gameboost" | "eldorado"; counts: Record<string, number> }) {
+  const border = site === "gameboost" ? "border-sky-500 text-sky-400" : "border-yellow-400 text-yellow-300"
+  return (
+    <div className={`flex flex-wrap items-center gap-1.5 rounded border-l-4 bg-neutral-800/70 px-2 py-1.5 ${border}`}>
+      <b>{SITE_NAME[site]}</b>
+      {Object.entries(counts).map(([k, n]) => <span key={k} className="rounded bg-neutral-700 px-1.5 py-0.5 text-neutral-100">{k} {n}</span>)}
+      {site === "eldorado" && <span className="text-neutral-400">· created paused while testing</span>}
+    </div>
   )
 }
 
@@ -222,7 +235,13 @@ export default function AutoClient() {
       prev.map(r =>
         r.key === key
           ? // editing a row whose publish failed clears the old error: it goes back to ready/check and can be published again
-            { ...(revalidate({ ...r, ...patch } as ReviewRow) as ResultRow), key, result: r.result?.status === "failed" ? undefined : r.result }
+            {
+              ...(revalidate({ ...r, ...patch } as ReviewRow) as ResultRow),
+              key,
+              result: r.result?.status === "failed" ? undefined : r.result,
+              // new image links: the Eldorado image check from Prepare no longer applies (details stay as reviewed)
+              ...(patch.images && r.eldoradoPrep?.status === "ok" && !patch.eldoradoPrep ? { eldoradoPrep: { ...r.eldoradoPrep, images: undefined } } : {}),
+            }
           : r
       )
     )
@@ -377,7 +396,10 @@ export default function AutoClient() {
         const chunk = todo.slice(i, i + 30)
         try {
           const data = await postJson<{ results: EldoradoPrep[] }>("/api/eldorado/prepare", {
-            items: chunk.map(r => ({ ref: r.key, categoryId: r.categoryId, category: r.category, gameNames: r.game ? [r.game.name] : [], params: r.params || {} })),
+            items: chunk.map(r => ({
+              ref: r.key, categoryId: r.categoryId, category: r.category, gameNames: r.game ? [r.game.name] : [], params: r.params || {},
+              images: eldoradoImages(r).slice(0, 5), text: `${r.title}\n${r.description}`.slice(0, 4000),
+            })),
             eldoradoPicks: eldPicks,
           })
           const byRef = new Map(data.results.map(x => [x.ref, x]))
@@ -414,10 +436,7 @@ export default function AutoClient() {
       for (let i = 0; i < list.length; i += 3) {
         const chunk = list.slice(i, i + 3)
         const data = await postJson<{ results: EldoradoResult[] }>("/api/auto/eldorado", {
-          items: chunk.map(r => ({
-            ...toPublishItem(r), params: r.params || {}, category: r.category, categoryId: r.categoryId,
-            eldorado: r.eldoradoPrep?.status === "ok" ? { gameId: r.eldoradoPrep.game.gameId, attributes: r.eldoradoPrep.attributes } : undefined,
-          })),
+          items: chunk.map(r => eldoradoItemOf(r)),
           settings: {
             listNow: false,
             deliveryDuration: Number(settings.deliveryDuration),
@@ -485,7 +504,7 @@ export default function AutoClient() {
   }
 
   /* ---- render ---- */
-  const counts = rows.reduce<Record<string, number>>((m, r) => ((m[statusOf(r)] = (m[statusOf(r)] || 0) + 1), m), {})
+  const showGb = settings.sites !== "eldorado"
   const selectable = rows.filter(isSelectable)
   const allTicked = selectable.length > 0 && selectable.every(r => selected.has(r.key))
   const toggle = (key: string, on: boolean) => setSelected(s => { const n = new Set(s); if (on) n.add(key); else n.delete(key); return n })
@@ -612,18 +631,16 @@ export default function AutoClient() {
           {imgurCount > 0 && (
             <div className="rounded-lg border border-red-800 bg-red-950/40 p-3 text-sm">
               <p className="font-semibold">Screenshots only on imgur <span className="font-normal text-neutral-300">({imgurCount} offer{imgurCount === 1 ? "" : "s"}, red &quot;imgur&quot; badge)</span></p>
-              <p className="text-xs text-neutral-300">GameBoost does not accept imgur links. These offers DO have screenshots: open the row, download them from the imgur link in the description and add other image links (e.g. postimg). The default image is not used for them.</p>
+              <p className="text-xs text-neutral-300">GameBoost does not accept imgur links. These offers DO have screenshots: open the row, download them from the imgur link in the description and add other image links (e.g. postimg). The default image is not used for them.{wantsEldorado && <span className="text-yellow-300"> Eldorado is not affected: the imgur screenshots are uploaded to Eldorado automatically.</span>}</p>
             </div>
           )}
 
           {/* ================= 3. review  +  4. publish ================= */}
           {rows.length > 0 && (
             <div className="space-y-3 rounded-lg border border-neutral-600 bg-neutral-900 p-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                {Object.entries(counts).map(([k, n]) => (
-                  <span key={k} title={STATUS[k]?.help} className={`cursor-help rounded px-2 py-0.5 ${STATUS[k]?.cls || "bg-neutral-700"}`}>{STATUS[k]?.label || k} {n}</span>
-                ))}
-                <span className="text-neutral-400">· hover a status to see what it means</span>
+              <div className="grid gap-2 text-xs md:grid-cols-2">
+                {showGb && <SiteSummary site="gameboost" counts={laneSummary(rows, gameboostLane)} />}
+                {wantsEldorado && <SiteSummary site="eldorado" counts={laneSummary(rows, eldoradoLane)} />}
               </div>
               <p className="rounded bg-neutral-800 px-2 py-1.5 text-xs text-neutral-300">
                 <b>Titles were cleaned during Prepare</b> ({cleanedCount} of {rows.length} changed). The white line is what will be listed; under it, the
@@ -663,7 +680,7 @@ export default function AutoClient() {
                       <span className="rounded border border-yellow-400 px-2 py-0.5 text-yellow-300">Eldorado offers are created PAUSED (testing)</span>
                     </>
                   )}
-                  <span className="text-neutral-300">delivery {formatDelivery(Number(settings.deliveryDuration) || 1, settings.deliveryUnit)} · seller {settings.seller || "—"}</span>
+                  <span className="text-neutral-300">{showGb && <span className="text-sky-400">GameBoost </span>}delivery {formatDelivery(Number(settings.deliveryDuration) || 1, settings.deliveryUnit)} · seller {settings.seller || "—"}</span>
                   <button type="button" className="underline" onClick={() => setShowSettings(v => !v)}>{showSettings ? "hide settings" : "change settings"}</button>
                 </div>
                 {showSettings && (
@@ -694,94 +711,90 @@ export default function AutoClient() {
                 <Button variant="secondary" size="sm" onClick={() => setSelected(selectCreated(rows))} disabled={!selectCreated(rows).size}>Select created ({selectCreated(rows).size})</Button>
                 <Button variant="secondary" size="sm" onClick={() => setSelected(new Set())} disabled={!selected.size}>Select none</Button>
                 <span className="mx-1 h-5 w-px bg-neutral-600" />
-                <Button size="sm" onClick={publish} disabled={!!busy || !pub.count} className="bg-sky-600 hover:bg-sky-500">
-                  Publish {settings.sites === "eldorado" ? "to Eldorado" : `${settings.listNow ? "& list" : "as draft"}${settings.sites === "both" ? " + Eldorado" : ""}`} ({pub.count})
+                <Button size="sm" onClick={publish} disabled={!!busy || !pub.count} className={`${SITE_CLS[settings.sites]} hover:opacity-90`}
+                  title={`GameBoost: ${pub.gameboost.length} · Eldorado: ${pub.eldorado.length}`}>
+                  Publish{showGb ? ` ${pub.gameboost.length} to GameBoost${settings.listNow ? " (listed)" : " (draft)"}` : ""}{settings.sites === "both" ? " +" : ""}{wantsEldorado ? ` ${pub.eldorado.length} to Eldorado (paused)` : ""}
                 </Button>
-                <Button size="sm" onClick={() => setVisibility(targets.listNow, "list")} disabled={!!busy || !targets.listNow.length} className="bg-emerald-600 hover:bg-emerald-500">List now ({targets.listNow.length})</Button>
-                <Button size="sm" variant="secondary" onClick={() => setVisibility(targets.unlist, "unlist")} disabled={!!busy || !targets.unlist.length}>Back to draft ({targets.unlist.length})</Button>
-                <Button size="sm" onClick={() => remove(targets.remove)} disabled={!!busy || !targets.remove.length} className="bg-red-700 hover:bg-red-600">Delete ({targets.remove.length})</Button>
+                {selectCreated(rows).size > 0 && (
+                  <span className="flex flex-wrap items-center gap-1 rounded border border-sky-600/70 px-1.5 py-1">
+                    <span className="font-semibold text-sky-400">GameBoost:</span>
+                    <Button size="sm" onClick={() => setVisibility(targets.listNow, "list")} disabled={!!busy || !targets.listNow.length} className="bg-emerald-600 hover:bg-emerald-500">List now ({targets.listNow.length})</Button>
+                    <Button size="sm" variant="secondary" onClick={() => setVisibility(targets.unlist, "unlist")} disabled={!!busy || !targets.unlist.length}>Back to draft ({targets.unlist.length})</Button>
+                    <Button size="sm" onClick={() => remove(targets.remove)} disabled={!!busy || !targets.remove.length} className="bg-red-700 hover:bg-red-600">Delete ({targets.remove.length})</Button>
+                  </span>
+                )}
               </div>
 
               <div className="overflow-x-auto">
                 <table className="w-full table-fixed text-left text-xs">
-                  <colgroup><col className="w-8" /><col className="w-24" /><col /><col className="w-28" /><col className="w-16" /><col className="w-32" /><col className="w-36" /></colgroup>
+                  <colgroup>
+                    <col className="w-8" /><col /><col className="w-24" /><col className="w-14" />
+                    {showGb && <col className="w-52" />}
+                    {wantsEldorado && <col className="w-52" />}
+                  </colgroup>
                   <thead className="text-neutral-400">
                     <tr>
                       <th className="border-b border-neutral-700 p-1.5"><input type="checkbox" aria-label="Select all" checked={allTicked} disabled={!selectable.length} onChange={e => setSelected(e.target.checked ? selectAll(rows) : new Set())} /></th>
-                      {["Status", "Title (cleaned · original)", "Price", "Images", "Game", "Notes"].map(h => <th key={h} className="whitespace-nowrap border-b border-neutral-700 p-1.5">{h}</th>)}
+                      {["Offer (cleaned title · original)", "Price", "Images"].map(h => <th key={h} className="whitespace-nowrap border-b border-neutral-700 p-1.5">{h}</th>)}
+                      {showGb && <th className="border-b-2 border-sky-500 p-1.5 text-sky-400">GameBoost</th>}
+                      {wantsEldorado && <th className="border-b-2 border-yellow-400 p-1.5 text-yellow-300">Eldorado</th>}
                     </tr>
                   </thead>
                   <tbody>
                     {rows.map(r => {
-                      const st = STATUS[statusOf(r)]
-                      const errors = r.flags.filter(f => f.level === "error")
                       const isOpen = open === r.key
+                      const eld = eldoradoLane(r)
                       return (
                         <Fragment key={r.key}>
                           <tr className={`cursor-pointer border-b border-neutral-800 align-top hover:bg-neutral-800/60 ${isOpen ? "bg-neutral-800/60" : ""}`} onClick={() => setOpen(isOpen ? null : r.key)}>
                             <td className="p-1.5" onClick={e => e.stopPropagation()}>
                               <input type="checkbox" disabled={!isSelectable(r) || r.busy} checked={selected.has(r.key)} onChange={e => toggle(r.key, e.target.checked)} />
                             </td>
-                            <td className="p-1.5"><span title={st?.help} className={`whitespace-nowrap rounded px-1.5 py-0.5 ${st?.cls}`}>{r.busy ? "working…" : st?.label}</span></td>
                             <td className="p-1.5">
                               <TitleCell row={r} />
-                              {r.result?.offerId && <div className="text-sky-400">GameBoost #{r.result.offerId}</div>}
-                              {(r.result?.error || r.result?.warning) && <div className="text-red-300">{r.result.error || r.result.warning}</div>}
+                              <div className="mt-0.5 flex flex-wrap gap-1">
+                                {r.busy && <span className="rounded bg-neutral-600 px-1">working…</span>}
+                                {r.removed.length > 0 && <span className="rounded bg-neutral-700 px-1" title={r.removed.map(x => `${x.reason}: ${x.text}`).join("\n")}>removed {r.removed.length}</span>}
+                                {r.aiUsed && <span className="rounded bg-purple-800 px-1">AI</span>}
+                                {r.category && <span className="text-neutral-500">{r.category}</span>}
+                              </div>
                               {r.actionError && <div className="text-red-300">{r.actionError}</div>}
-                              {r.eldorado && (
-                                <div onClick={e => e.stopPropagation()} className={r.eldorado.status === "created" ? (r.eldorado.paused ? "text-yellow-300" : "font-bold text-red-400") : r.eldorado.status === "duplicate" ? "text-neutral-400" : "text-red-300"}>
-                                  Eldorado: {r.eldorado.status === "created" ? (r.eldorado.paused ? `paused ✓ (${r.eldorado.game?.name})` : "⚠ ON SALE, NOT PAUSED") : r.eldorado.error}
-                                  {!!r.eldorado.warnings?.length && <span className="text-amber-300"> · {r.eldorado.warnings.join(" · ")}</span>}
-                                  {r.eldorado.status === "needs_game" && r.categoryId && (
-                                    <select className="ml-1 max-w-48 rounded bg-neutral-200 px-1 text-neutral-900" defaultValue="" onChange={e => pickEldoradoGame(r.categoryId!, e.target.value)}>
-                                      <option value="" disabled>{eldGames ? "choose the Eldorado game" : "loading games…"}</option>
-                                      {(eldGames || []).map(g => <option key={g.gameId} value={g.gameId}>{g.name}</option>)}
-                                    </select>
-                                  )}
-                                </div>
-                              )}
-                              {!r.result && errors[0] && <div className="text-yellow-300">⚠ {errors[0].message}{errors.length > 1 ? ` (+${errors.length - 1} more, click)` : ""}</div>}
-                              {!r.result && !errors[0] && r.status !== "ready" && r.flags[0] && <div className="text-neutral-400">{r.flags[0].message}</div>}
                             </td>
                             <td className="whitespace-nowrap p-1.5">
-                              {r.priceEur !== undefined ? <b>{r.priceEur.toFixed(2)}</b> : "—"}
+                              {r.priceEur !== undefined ? <b>${r.priceEur.toFixed(2)}</b> : "—"}
                               {r.priceBeforeRounding !== undefined && (
-                                <div><span className="rounded bg-violet-700 px-1 font-semibold" title={`Rounded up from ${r.priceBeforeRounding.toFixed(2)} (prices from 150 round up to the next 5)`}>rounded ↑</span> <span className="text-neutral-400">from {r.priceBeforeRounding.toFixed(2)}</span></div>
+                                <div><span className="rounded bg-violet-700 px-1 font-semibold" title={`Rounded up from ${r.priceBeforeRounding.toFixed(2)} (prices from 150 round up to the next 5; same on both sites)`}>rounded ↑</span> <span className="text-neutral-400">from {r.priceBeforeRounding.toFixed(2)}</span></div>
                               )}
                               <div className="text-neutral-500">{r.priceInput}{r.priceText ? ` of ${r.priceText}` : ""}</div>
                             </td>
                             <td className="p-1.5">
-                              {r.images.length}
-                              {r.albumImages && <div><span className="rounded bg-yellow-800 px-1">album</span></div>}
-                              {r.defaultImage && <div><span className="rounded bg-yellow-800 px-1">default</span></div>}
-                              {r.imgurImages && !r.images.length && <div><span className="rounded bg-red-700 px-1 font-semibold" title="Screenshots only on imgur (not accepted by GameBoost)">imgur</span></div>}
+                              {r.images.length || (r.imgurUrls?.length ? 0 : "0")}
+                              {r.albumImages && <div><span className="rounded bg-neutral-600 px-1">album</span></div>}
+                              {r.defaultImage && <div><span className="rounded bg-neutral-600 px-1">default</span></div>}
+                              {!r.images.length && !!r.imgurUrls?.length && <div><span className="rounded bg-red-700 px-1 font-semibold" title="Screenshots only on imgur: GameBoost refuses them; they are uploaded to Eldorado">imgur {r.imgurUrls.length}</span></div>}
                             </td>
-                            <td className="p-1.5" onClick={e => wantsEldorado && e.stopPropagation()}>
-                              {settings.sites !== "eldorado" && <div className="truncate text-sky-400" title="GameBoost game">{r.game?.name || (r.category ? <span className="text-red-300">? {r.category}</span> : "")}</div>}
-                              {wantsEldorado && (
-                                <div className="truncate text-yellow-300" title="Eldorado game">
-                                  {r.eldoradoPrep?.status === "ok" ? r.eldoradoPrep.game.name
-                                    : r.eldoradoPrep?.status === "needs_game" && r.categoryId ? (
-                                      <select className="max-w-full rounded bg-yellow-200 px-1 text-neutral-900" defaultValue="" onChange={e => pickEldoradoGame(r.categoryId!, e.target.value)}>
-                                        <option value="" disabled>{eldGames ? "pick Eldorado game" : "loading…"}</option>
-                                        {(eldGames || []).map(g => <option key={g.gameId} value={g.gameId}>{g.name}</option>)}
-                                      </select>
-                                    ) : r.eldoradoPrep?.status === "error" ? <span className="text-red-300">error</span> : r.categoryId ? "…" : ""}
-                                </div>
-                              )}
-                            </td>
-                            <td className="p-1.5">
-                              <div className="flex flex-wrap gap-1">
-                                {r.defaulted.length > 0 && <span className="rounded bg-orange-600 px-1 font-semibold" title={r.defaulted.map(d => `${d.key}=${JSON.stringify(d.value)}`).join(", ")}>defaulted {r.defaulted.length}</span>}
-                                {r.removed.length > 0 && <span className="rounded bg-neutral-600 px-1" title={r.removed.map(x => `${x.reason}: ${x.text}`).join("\n")}>removed {r.removed.length}</span>}
-                                {r.aiUsed && <span className="rounded bg-purple-800 px-1">AI</span>}
-                              </div>
-                            </td>
+                            {showGb && (
+                              <td className="border-l-2 border-sky-600/60 p-1.5">
+                                <LaneCell lane={gameboostLane(r)} site="gameboost" extra={r.defaulted.length > 0 && <span className="rounded bg-orange-600 px-1 font-semibold" title={r.defaulted.map(d => `${d.key}=${JSON.stringify(d.value)}`).join(", ")}>lowest value {r.defaulted.length}</span>} />
+                              </td>
+                            )}
+                            {wantsEldorado && (
+                              <td className="border-l-2 border-yellow-400/60 p-1.5" onClick={e => eld.label === "pick game" && e.stopPropagation()}>
+                                <LaneCell lane={eld} site="eldorado"
+                                  extra={r.eldoradoPrep?.status === "ok" && r.eldoradoPrep.defaulted.length > 0 && !r.eldorado && <span className="rounded bg-orange-600 px-1 font-semibold" title={r.eldoradoPrep.defaulted.join(", ")}>lowest value {r.eldoradoPrep.defaulted.length}</span>} />
+                                {eld.label === "pick game" && r.categoryId && (
+                                  <select className="mt-1 max-w-full rounded bg-yellow-200 px-1 text-neutral-900" defaultValue="" onChange={e => pickEldoradoGame(r.categoryId!, e.target.value)}>
+                                    <option value="" disabled>{eldGames ? "choose the Eldorado game" : "loading games…"}</option>
+                                    {(eldGames || []).map(g => <option key={g.gameId} value={g.gameId}>{g.name}</option>)}
+                                  </select>
+                                )}
+                              </td>
+                            )}
                           </tr>
                           {isOpen && (
                             <tr className="border-b border-neutral-800 bg-neutral-950/60">
-                              <td colSpan={7} className="p-3">
-                                <Details row={r} onEdit={patch => edit(r.key, patch)} eldorado={wantsEldorado} eldoradoDelivery={ELDORADO_ACCOUNT_DELIVERY.find(([c]) => c === settings.eldoradoDelivery)?.[1] || "1 day"} locked={r.result?.status === "created" || r.result?.status === "duplicate" || ["dead", "duplicate", "blocked", "error"].includes(r.status)} />
+                              <td colSpan={4 + (showGb ? 1 : 0) + (wantsEldorado ? 1 : 0)} className="p-3">
+                                <Details row={r} onEdit={patch => edit(r.key, patch)} gameboost={showGb} eldorado={wantsEldorado} eldoradoDelivery={ELDORADO_ACCOUNT_DELIVERY.find(([c]) => c === settings.eldoradoDelivery)?.[1] || "1 day"} locked={r.result?.status === "created" || r.result?.status === "duplicate" || ["dead", "duplicate", "blocked", "error"].includes(r.status)} />
                               </td>
                             </tr>
                           )}
@@ -849,7 +862,7 @@ function EldoradoDetails({ row, onEdit, delivery }: { row: ResultRow; onEdit: (p
   )
 }
 
-function Details({ row, onEdit, locked, eldorado, eldoradoDelivery }: { row: ResultRow; onEdit: (p: Partial<ResultRow>) => void; locked: boolean; eldorado: boolean; eldoradoDelivery: string }) {
+function Details({ row, onEdit, locked, gameboost, eldorado, eldoradoDelivery }: { row: ResultRow; onEdit: (p: Partial<ResultRow>) => void; locked: boolean; gameboost: boolean; eldorado: boolean; eldoradoDelivery: string }) {
   const bad = badFieldsOf(row)
   const field = "w-full rounded bg-neutral-200 px-2 py-1 text-xs text-neutral-900 disabled:opacity-70"
   const tag = descriptionTag(row.seller, row.link)
@@ -877,16 +890,22 @@ function Details({ row, onEdit, locked, eldorado, eldoradoDelivery }: { row: Res
           </label>
           <div>
             <span className="text-neutral-400">FunPay price (USD, what a buyer pays)</span><div className="py-1">{row.priceText || "not found"}</div>
-            <span className="text-neutral-400">GameBoost price</span>
+            <span className="text-neutral-400">Price on GameBoost and Eldorado (USD)</span>
             <div className="py-1 font-semibold">
               {row.priceEur !== undefined ? row.priceEur.toFixed(2) : "—"}
               {row.priceBeforeRounding !== undefined && <span className="ml-1 font-normal text-violet-300">(rounded up from {row.priceBeforeRounding.toFixed(2)}; prices from 150 round up to the next 5)</span>}
             </div>
           </div>
         </div>
-        <label className="block"><span className="text-neutral-400">Image links (one per line; imgur is not accepted)</span>
+        <label className="block"><span className="text-neutral-400">Image links (one per line; GameBoost does not accept imgur; Eldorado uses the first 5)</span>
           <textarea className={`${field} font-mono`} rows={3} value={row.images.join("\n")} disabled={locked} onChange={e => onEdit({ images: e.target.value.split(/\s+/).map(s => s.trim()).filter(Boolean), defaultImage: false })} />
         </label>
+        {!row.images.length && !!row.imgurUrls?.length && (
+          <div className="rounded bg-neutral-800 p-2">
+            <p className="text-neutral-400">imgur screenshots (<span className="text-yellow-300">uploaded to Eldorado</span>; <span className="text-sky-400">GameBoost refuses imgur: add other links above for GameBoost</span>)</p>
+            <ul className="font-mono text-[11px] text-neutral-400">{row.imgurUrls.map(u => <li key={u}><a href={u} target="_blank" rel="noreferrer" className="underline">{u}</a></li>)}</ul>
+          </div>
+        )}
         {row.images.length > 0 && (
           <div className="flex flex-wrap gap-1">
             {row.images.slice(0, 10).map(u => (
@@ -898,15 +917,18 @@ function Details({ row, onEdit, locked, eldorado, eldoradoDelivery }: { row: Res
       </div>
       <div className="space-y-3">
         {eldorado && <EldoradoDetails row={row} onEdit={onEdit} delivery={eldoradoDelivery} />}
+        {gameboost && (
+        <div className="space-y-2 rounded border border-sky-500/60 bg-sky-950/30 p-2">
+        <p className="font-semibold text-sky-400">GameBoost {row.game && <span className="font-normal">· {row.game.name}</span>}</p>
         {row.flags.length > 0 && (
-          <div><p className="font-semibold">Checks</p>
+          <div><p className="text-neutral-400">Checks from Prepare</p>
             <ul className="space-y-0.5">
               {row.flags.map((f, i) => <li key={i} className={f.level === "error" ? "text-red-300" : f.level === "warn" ? "text-yellow-300" : "text-neutral-400"}>{f.level === "error" ? "⛔" : f.level === "warn" ? "⚠" : "ℹ"} {f.message}</li>)}
             </ul>
           </div>
         )}
         {Object.keys(row.accountData).length > 0 && (
-          <div><p className="font-semibold text-sky-400">Game details sent to GameBoost {!locked && <span className="font-normal text-neutral-400">(editable)</span>}</p>
+          <div><p className="font-semibold">Game details sent to GameBoost {!locked && <span className="font-normal text-neutral-400">(editable)</span>}</p>
             {bad.length > 0 && <p className="mb-1 text-red-300">GameBoost refused: {bad.join(", ")}. Fix the value (as GameBoost names it) and publish again.</p>}
             <ul className="space-y-1">
               {Object.entries(row.accountData).map(([k, v]) => {
@@ -938,6 +960,8 @@ function Details({ row, onEdit, locked, eldorado, eldoradoDelivery }: { row: Res
               })}
             </ul>
           </div>
+        )}
+        </div>
         )}
         {row.removed.length > 0 && (
           <div><p className="font-semibold">Removed by cleaning</p>

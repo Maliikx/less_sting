@@ -4,6 +4,7 @@ import type { Flag, PreparedOffer } from "../pipeline/prepare"
 import { IMGUR_MESSAGE } from "./messages"
 import { roundPrice, roundingMessage } from "./pricing"
 import type { PublishItem } from "../destinations/types"
+import { eldoradoImages, type ResultRow } from "./rows"
 
 /**
  * Re-check one reviewed row after the employee edits it in the table (title, description, images, price, game).
@@ -51,6 +52,25 @@ export function revalidate(row: ReviewRow): ReviewRow {
 export const canPublish = (row: ReviewRow) => row.status === "ready" && !!row.game
 
 /** `key` = the row's own id in the batch (unique even when two rows have the same link). */
+/** The publish item for Eldorado: no GameBoost game needed, imgur screenshots allowed (uploaded to Eldorado). */
+export function eldoradoItemOf(row: ResultRow) {
+  return {
+    ref: row.key,
+    link: row.link,
+    seller: row.seller,
+    title: row.title,
+    description: row.description,
+    images: eldoradoImages(row),
+    priceInput: row.priceInput,
+    sourcePrice: row.sourcePrice,
+    game: row.game || undefined,
+    params: row.params || {},
+    category: row.category,
+    categoryId: row.categoryId,
+    eldorado: row.eldoradoPrep?.status === "ok" ? { gameId: row.eldoradoPrep.game.gameId, attributes: row.eldoradoPrep.attributes } : undefined,
+  }
+}
+
 export function toPublishItem(row: ReviewRow & { key?: string }): PublishItem {
   if (!row.game) throw new Error("no game")
   return {

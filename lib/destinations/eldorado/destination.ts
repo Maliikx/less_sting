@@ -33,21 +33,25 @@ export type EldoradoItem = {
 
 /** Prepared for Eldorado during Prepare: the game, its details (spec) and the values filled from the page. */
 export type EldoradoPrep =
-  | { ref: string; status: "ok"; game: EldoradoGame; specs: AttrSpec[]; attributes: OfferAttribute[]; defaulted: string[]; found: string[] }
+  | { ref: string; status: "ok"; game: EldoradoGame; specs: AttrSpec[]; attributes: OfferAttribute[]; defaulted: string[]; found: string[]; images?: ImageCheck[] }
   | { ref: string; status: "needs_game"; message: string }
   | { ref: string; status: "error"; message: string }
 
+/** Can this image be downloaded and is it a type Eldorado takes? Checked during Prepare, before anything is created. */
+export type ImageCheck = { url: string; ok: boolean; problem?: string }
+
 export async function prepareForEldorado(
-  item: Pick<EldoradoItem, "ref" | "categoryId" | "category" | "gameNames" | "params">,
-  deps: Pick<EldoradoDeps, "library" | "attributes" | "savedGame" | "saveGame">,
+  item: Pick<EldoradoItem, "ref" | "categoryId" | "category" | "gameNames" | "params"> & { images?: string[]; text?: string },
+  deps: Pick<EldoradoDeps, "library" | "attributes" | "savedGame" | "saveGame"> & { checkImage?: (url: string) => Promise<ImageCheck> },
   picks: Record<string, EldoradoGame> = {}
 ): Promise<EldoradoPrep> {
   try {
     const game = await resolveEldoradoGame(item as EldoradoItem, deps, picks)
     if (!game) return { ref: item.ref, status: "needs_game", message: `Pick the Eldorado game for "${item.category || item.gameNames[0] || "this category"}" (asked once, then remembered)` }
     const specs = await deps.attributes(game.gameId)
-    const f = fillAttributes(specs, item.params)
-    return { ref: item.ref, status: "ok", game, specs, attributes: f.attributes, defaulted: [...new Set(f.defaulted)], found: f.found }
+    const f = fillAttributes(specs, item.params, item.text)
+    const images = deps.checkImage && item.images?.length ? await Promise.all(item.images.slice(0, ELDORADO_LIMITS.images).map(u => deps.checkImage!(u))) : undefined
+    return { ref: item.ref, status: "ok", game, specs, attributes: f.attributes, defaulted: [...new Set(f.defaulted)], found: f.found, images }
   } catch (e) {
     return { ref: item.ref, status: "error", message: `Eldorado details could not be loaded: ${e instanceof Error ? e.message : e}` }
   }
@@ -123,7 +127,7 @@ async function publishOne(item: EldoradoItem, settings: EldoradoSettings, deps: 
     attributes = item.eldorado.attributes
     defaulted = []
   } else {
-    const filled = fillAttributes(specs, item.params)
+    const filled = fillAttributes(specs, item.params, `${item.title}\n${item.description}`)
     attributes = filled.attributes
     defaulted = [...new Set(filled.defaulted)]
   }

@@ -97,6 +97,22 @@ offers are offered for bulk deletion after confirmation. Reliability over speed:
   bare file names (uploadedImage() strips the folder). USER: Eldorado account offers only offer delivery 20 minutes or 1 day ->
   own setting on /auto (yellow, next to Publish to; default 1 day; server accepts only Minute20/Day1), independent of the
   GameBoost delivery time.
+  LIVE TEST 2026-12-03 (11 offers: 8 Apex Legends, 3 Brawl Stars, read from the container): all pages read; Eldorado game matched
+  for all (Apex 33, Brawl Stars 56). Found + fixed: (1) album links written without https ("imgur.com/a/k5dmYEB") were missed
+  (externalMediaLinks); (2) Eldorado details were mostly lowest values because FunPay params are thin -> fillAttributes also
+  reads the title/description ("354 Legendary Skins", "10 Heirlooms", "Level 636"; same line; only when every mention agrees;
+  plain-space thousands are NOT joined) and pairs list/number details by base name ("Heirloom" ~ "Heirloom Count");
+  range gaps ("10K-19K" / "20K-29K") go to the lower option. Still lowest value (not on the page): Exotic Shards; Brawl Stars
+  Gems/Buffies/Skins/Rank/Hypercharge ("29 HYPERS" is not matched: no synonyms).
+  USER: imgur screenshots ARE used for Eldorado (downloaded + uploaded; GameBoost keeps the imgur flag): prepare keeps
+  `imgurUrls` (page + linked imgur albums); rows.ts eldoradoImages/eldoradoBlockers/canEldoradoRow: an imgur-only offer or one
+  without a GameBoost game can still go to Eldorado (eldoradoItemOf; the server request accepts no GameBoost game / imgur).
+  /api/eldorado/prepare also download-checks the first 5 images (checkImage: HTTP + JPEG/PNG/HEIC) -> shown before Publish.
+  The container's network blocks imgur.com and sfunpay.com (env change refused), so image downloads are verified only on Vercel.
+  UI (user: suit both APIs): /auto review table = offer | price | images | GameBoost lane (blue) | Eldorado lane (yellow);
+  each lane = that site's own status, game, id and message (lib/auto/lanes.ts, pure + tested); a per-site summary bar;
+  Publish button says how many go where; GameBoost-only actions grouped in a blue box; row details = shared text/images on
+  the left, a yellow Eldorado panel and a blue GameBoost panel on the right.
 - If FunPay blocks the server: never loop faster or rotate addresses. Plan A slower + backoff + cache; Plan B capture HTML in the employee's
   browser and send it to the app; Plan C paid fetching service (ask before spending money).
 

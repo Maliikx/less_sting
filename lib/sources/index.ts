@@ -72,6 +72,7 @@ export async function addAlbumImages(offer: SourceOffer, fetcher: PageFetcher): 
     return
   }
   const imgur = results.find(r => r.unusable.length)
+  if (imgur) offer.imgurImages = imgur.unusable
   if (imgur) offer.warnings.push(`the imgur album has ${imgur.unusable.length} image(s), but GameBoost does not accept imgur; add images by hand`)
   else if (results.some(r => r.status === "error")) offer.warnings.push("could not read the linked album")
 }

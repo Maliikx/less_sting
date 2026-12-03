@@ -1,7 +1,7 @@
 import { EldoradoAuth, ELDORADO_BASE, eldoradoCredentials } from "./auth"
 import { EldoradoClient, OFFERS } from "./client"
 import { attributesUrl, LIBRARY_URL, type AttrSpec, type EldoradoGame, type LibraryGame } from "./library"
-import { sameEldoradoTitle, type EldoradoDeps, type EldoradoItem, type EldoradoResult } from "./destination"
+import { sameEldoradoTitle, type ImageCheck, type EldoradoDeps, type EldoradoItem, type EldoradoResult } from "./destination"
 import type { EldoradoImage } from "./offer"
 import { getStateStore, googleSheetsApi } from "../../state/index"
 import { ensureOwnTab, quoteTab } from "../../state/ownTab"
@@ -58,6 +58,21 @@ function objectImage(body: unknown): EldoradoImage | null {
     return null
   }
   return walk(body)
+}
+
+/** Download check (first bytes only): reachable from the server, and a type Eldorado takes (JPEG/PNG/HEIC). */
+export async function checkImage(url: string): Promise<ImageCheck> {
+  if (!/^https:\/\//i.test(url)) return { url, ok: false, problem: "not an https link" }
+  try {
+    const res = await fetch(url, { headers: { ...UA, range: "bytes=0-2047" } })
+    const type = (res.headers.get("content-type") || "").split(";")[0].trim()
+    await res.arrayBuffer().catch(() => undefined)
+    if (!res.ok) return { url, ok: false, problem: `download refused (HTTP ${res.status})` }
+    if (!IMAGE_TYPES.test(type)) return { url, ok: false, problem: `${type || "unknown type"}: Eldorado takes JPEG/PNG/HEIC` }
+    return { url, ok: true }
+  } catch (e) {
+    return { url, ok: false, problem: `download failed: ${e instanceof Error ? e.message : e}` }
+  }
 }
 
 /** Public library + details and the remembered game picks: no Eldorado login needed (used by Prepare). */

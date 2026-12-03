@@ -120,7 +120,7 @@ test("eldorado upload answer: the stored image is found in any wrapper", () => {
 })
 
 test("publish targets: GameBoost and Eldorado tracked separately; a row on GameBoost can still go to Eldorado", () => {
-  const base = { status: "ready", game: { id: 1, slug: "g", name: "G" }, flags: [], defaulted: [], removed: [] } as unknown as ResultRow
+  const base = { status: "ready", game: { id: 1, slug: "g", name: "G" }, flags: [], defaulted: [], removed: [], images: ["https://x/1.png"] } as unknown as ResultRow
   const a = { ...base, key: "a", eldoradoPrep: { ref: "a", status: "ok" } } as unknown as ResultRow
   const b = { ...base, key: "b", eldoradoPrep: { ref: "b", status: "ok" }, result: { ref: "b", status: "created", offerId: 5, offerStatus: "draft" } } as ResultRow
   const prep = { ref: "x", status: "ok" } as any
@@ -212,4 +212,66 @@ test("eldorado request: reviewed details are parsed safely", async () => {
   assert.ok("error" in bad)
   const { POST } = await import("../app/api/eldorado/prepare/route")
   assert.equal((await POST(new Request("http://localhost/x", { method: "POST", body: "{}" }))).status, 401)
+})
+
+test("live test 2026-12-03 (offers 83609189, 83901900, 69567283): album links without https, details from the title/description", async () => {
+  const { externalMediaLinks } = await import("../lib/sources/funpay")
+  assert.deepEqual(externalMediaLinks("\"Screenshots: imgur.com/a/k5dmYEB\n\nAn absolute monster"), ["https://imgur.com/a/k5dmYEB"])
+  assert.deepEqual(externalMediaLinks("see https://imgur.com/a/x1 or imgur.com/a/x1"), ["https://imgur.com/a/x1"], "not twice")
+  const { textCount, optionForCount, baseName } = await import("../lib/destinations/eldorado/library")
+  const t = "#P96 GOD-TIER APEX LEGENDS ACCOUNT | Level 636 | 518 Legendary Skins | 10 Heirlooms\nLevel 636\n518 Legendary Skins\n10 Heirlooms:\n2x Wraith Kunai"
+  assert.equal(textCount("Level", t), 636)
+  assert.equal(textCount("Legendary Skins Count", t), 518)
+  assert.equal(textCount("Heirloom Count", t), 10)
+  assert.equal(textCount("Exotic Shards", t), null)
+  assert.equal(textCount("Heirloom", "Level 330 | 167 Legendary Skins | 2 Universal Heirlooms"), 2)
+  assert.equal(textCount("Level", "Level 5 and Level 7"), null, "two different numbers: no guess")
+  assert.equal(textCount("Level", "Level 30 100 skins"), 30)
+  assert.equal(baseName("Legendary Skins Count"), "Legendary Skins")
+  const opts = ["0-9K", "10K-19K", "20K-29K"].map(n => ({ id: n, name: n }))
+  assert.equal(optionForCount(opts, 19500)?.id, "10K-19K", "gap between ranges -> the lower one")
+  assert.equal(optionForCount(opts, 15685)?.id, "10K-19K")
+  // Apex (game 33) spec as read live: list + number versions
+  const apex = [
+    { type: "Select", id: "apex-legends-heirloom", name: "Heirloom", isRequired: true, selectValues: ["0-3", "4-7", "8-11"].map(n => ({ id: n, name: n })) },
+    { type: "Numeric", id: "apex-legends-heirloom-count", name: "Heirloom Count", isRequired: true, minValue: 0, maxValue: 30 },
+    { type: "Numeric", id: "apex-legends-legendary-skins-count", name: "Legendary Skins Count", isRequired: true, minValue: 0, maxValue: 1500 },
+    { type: "Select", id: "apex-legends-legendary-skins", name: "Legendary Skins", isRequired: true, selectValues: ["0-19", "200-449", "450-749"].map(n => ({ id: n, name: n })) },
+  ] as AttrSpec[]
+  const f = fillAttributes(apex, { Rank: "Silver", Level: "636" }, t)
+  assert.deepEqual(f.defaulted, [])
+  assert.deepEqual(f.attributes.find(a => a.id === "apex-legends-heirloom"), { id: "apex-legends-heirloom", type: "Select", values: ["8-11"] })
+  assert.deepEqual(f.attributes.find(a => a.id === "apex-legends-legendary-skins"), { id: "apex-legends-legendary-skins", type: "Select", values: ["450-749"] })
+})
+
+test("imgur-only offer: blocked for GameBoost, goes to Eldorado (screenshots uploaded); lanes speak per site", async () => {
+  const { eldoradoItemOf } = await import("../lib/auto/review")
+  const { gameboostLane, eldoradoLane, laneSummary } = await import("../lib/auto/lanes")
+  const prep = { ref: "k", status: "ok", game: { gameId: "33", name: "Apex Legends" }, specs: [], attributes: [], defaulted: [], found: [], images: [{ url: "https://i.imgur.com/a.png", ok: true }] }
+  const row = {
+    key: "k", link: "https://funpay.com/en/lots/offer?id=83609189", seller: "M", title: "Apex acc", description: "d", priceInput: "x1", sourcePrice: 1342.42,
+    status: "needs_review", game: null, images: [], imgurUrls: ["https://i.imgur.com/a.png"], imgurImages: true, category: "Apex Legends Accounts", categoryId: "1",
+    flags: [{ level: "error", code: "imgur_images", message: "imgur" }, { level: "error", code: "game_unknown", message: "pick" }], defaulted: [], removed: [], original: {}, accountData: {}, eldoradoPrep: prep,
+  } as unknown as ResultRow
+  assert.equal(canEldoradoRow(row), true)
+  assert.equal(gameboostLane(row).label, "check")
+  assert.equal(eldoradoLane(row).label, "ready")
+  assert.equal(eldoradoLane(row).game, "Apex Legends")
+  const item = eldoradoItemOf(row)
+  assert.deepEqual(item.images, ["https://i.imgur.com/a.png"])
+  assert.equal(item.game, undefined)
+  const { parseEldoradoRequest } = await import("../lib/auto/eldoradoRequest")
+  const parsed = parseEldoradoRequest({ items: [item], settings: { deliveryDuration: 1, deliveryUnit: "days" } })
+  assert.ok(!("error" in parsed), "no GameBoost game needed for Eldorado")
+  if (!("error" in parsed)) assert.deepEqual(parsed.items[0].gameNames, [])
+  const blocked = { ...row, flags: [...row.flags, { level: "error", code: "violation", message: "Still contains: funpay" }] } as ResultRow
+  assert.equal(canEldoradoRow(blocked), false, "banned words stop both sites")
+  assert.match(eldoradoLane(blocked).note!, /funpay/)
+  const created = { ...row, eldorado: { ref: "k", status: "created", offerId: "abcdef12-3456", paused: true, game: { gameId: "33", name: "Apex Legends" } } } as ResultRow
+  assert.deepEqual([eldoradoLane(created).label, eldoradoLane(created).id], ["paused", "abcdef12"])
+  assert.equal(eldoradoLane({ ...created, eldorado: { ...created.eldorado!, paused: false } } as ResultRow).tone, "alert")
+  assert.deepEqual(laneSummary([row, created], eldoradoLane), { ready: 1, paused: 1 })
+  const bad = { ...row, eldoradoPrep: { ...prep, images: [{ url: "x", ok: false, problem: "download refused (HTTP 429)" }] } } as unknown as ResultRow
+  assert.equal(eldoradoLane(bad).label, "check")
+  assert.match(eldoradoLane(bad).note!, /429/)
 })

@@ -57,9 +57,16 @@ export function rowsFromPaste(text: string, defaultPrice = ""): InputRow[] {
 export type ResultRow = PreparedOffer & { key: string; result?: PublishResult; deleted?: boolean; busy?: boolean; actionError?: string; eldorado?: EldoradoResult; eldoradoPrep?: EldoradoPrep }
 
 export type Sites = "gameboost" | "eldorado" | "both"
-/** Ready, prepared for Eldorado (game + details), and not on Eldorado yet (a failed try can be published again). Independent of GameBoost. */
+/** Problems that only stop GameBoost: its game is not picked, or the screenshots are only on imgur (Eldorado gets them uploaded). */
+const GAMEBOOST_ONLY = new Set(["game_unknown", "imgur_images", "no_images"])
+/** Images for Eldorado: the offer's images, else its imgur screenshots (GameBoost refuses imgur; we upload the files to Eldorado). */
+export const eldoradoImages = (r: Pick<ResultRow, "images" | "imgurUrls">) => (r.images.length ? r.images : r.imgurUrls || [])
+/** Error flags that also stop Eldorado. */
+export const eldoradoBlockers = (r: ResultRow) => r.flags.filter(f => f.level === "error" && !GAMEBOOST_ONLY.has(f.code))
+/** Ready for Eldorado (own rules, independent of GameBoost), prepared (game + details), and not on Eldorado yet. */
 export const canEldoradoRow = (r: ResultRow) =>
-  r.status === "ready" && !!r.game && !r.deleted && r.eldoradoPrep?.status === "ok" && (!r.eldorado || r.eldorado.status === "failed" || r.eldorado.status === "needs_game")
+  (r.status === "ready" || r.status === "needs_review") && !r.deleted && !eldoradoBlockers(r).length && eldoradoImages(r).length > 0 &&
+  r.eldoradoPrep?.status === "ok" && (!r.eldorado || r.eldorado.status === "failed" || r.eldorado.status === "needs_game")
 /** Rows the Publish button sends, per site. */
 export function publishTargets(rows: ResultRow[], selected: Set<string>, sites: Sites) {
   const sel = rows.filter(r => selected.has(r.key) && !r.busy)

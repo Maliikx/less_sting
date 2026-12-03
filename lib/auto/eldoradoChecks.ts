@@ -7,10 +7,11 @@ export type EldCheck = { level: "error" | "warn" | "info"; message: string }
 
 /** What Eldorado's rules will do to this offer, shown in the review before Publish. Pure (client-safe). */
 export function eldoradoChecks(
-  row: { title: string; description: string; images: string[]; seller: string; link: string; eldoradoPrep?: EldoradoPrep }
+  row: { title: string; description: string; images: string[]; imgurUrls?: string[]; seller: string; link: string; eldoradoPrep?: EldoradoPrep }
 ): EldCheck[] {
-  const out: EldCheck[] = []
+  const images = row.images.length ? row.images : row.imgurUrls || []
   const p = row.eldoradoPrep
+  const out: EldCheck[] = []
   if (!p) out.push({ level: "info", message: "Eldorado details are being prepared…" })
   else if (p.status !== "ok") out.push({ level: "error", message: p.message })
   else {
@@ -20,7 +21,16 @@ export function eldoradoChecks(
   if (row.title.trim().length > ELDORADO_LIMITS.title) out.push({ level: "warn", message: `Title is ${row.title.trim().length} characters: shortened to ${ELDORADO_LIMITS.title} on Eldorado` })
   const descLen = row.description.trim().length + descriptionTag(row.seller, row.link).length + 2
   if (descLen > ELDORADO_LIMITS.description) out.push({ level: "warn", message: `Description is ${descLen} characters: shortened to ${ELDORADO_LIMITS.description} on Eldorado` })
-  if (!row.images.length) out.push({ level: "error", message: "No images (Eldorado needs at least one)" })
-  else if (row.images.length > ELDORADO_LIMITS.images) out.push({ level: "info", message: `${row.images.length} images: the first ${ELDORADO_LIMITS.images} are used on Eldorado` })
+  if (!images.length) out.push({ level: "error", message: "No images (Eldorado needs at least one)" })
+  else {
+    if (!row.images.length) out.push({ level: "info", message: `Screenshots only on imgur: ${images.length} imgur image(s) are uploaded to Eldorado (GameBoost cannot use them)` })
+    if (images.length > ELDORADO_LIMITS.images) out.push({ level: "info", message: `${images.length} images: the first ${ELDORADO_LIMITS.images} are used on Eldorado` })
+    const checked = p?.status === "ok" ? p.images : undefined
+    if (checked) {
+      const bad = checked.filter(c => !c.ok)
+      if (bad.length === checked.length) out.push({ level: "error", message: `No image can be used: ${bad[0].problem}` })
+      else if (bad.length) out.push({ level: "warn", message: `${bad.length} image(s) skipped: ${[...new Set(bad.map(b => b.problem))].join("; ")}` })
+    }
+  }
   return out
 }

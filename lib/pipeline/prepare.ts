@@ -68,6 +68,8 @@ export type PreparedOffer = {
   defaultImage?: boolean
   /** True when the offer's screenshots exist but only on imgur (GameBoost refuses imgur): flag `imgur_images`, not `no_images`. */
   imgurImages?: boolean
+  /** The imgur screenshots themselves (page + linked albums): not used on GameBoost, uploaded to Eldorado. */
+  imgurUrls?: string[]
   sourcePrice?: number
   priceText?: string
   /** Final GameBoost price (after rounding). */
@@ -271,6 +273,7 @@ export async function prepareOffer(input: PrepareInput, deps: PrepareDeps): Prom
   base.game = game?.gameId && game.gameSlug ? { id: game.gameId, slug: game.gameSlug, name: game.gameName || game.gameSlug } : deps.gameFor ? null : undefined
   base.images = src.images.filter(u => !/(^|\.)imgur\.com/i.test(safeHost(u))).slice(0, MAX_IMAGES)
   // Screenshots exist, but only on imgur: a different problem from "no images" (they can be re-uploaded), so no default image.
+  base.imgurUrls = [...new Set([...src.images.filter(u => /(^|\.)imgur\.com/i.test(safeHost(u))), ...(src.imgurImages || [])])].slice(0, MAX_IMAGES)
   base.imgurImages =
     !base.images.length && (src.images.some(u => /(^|\.)imgur\.com/i.test(safeHost(u))) || !!src.albums?.some(a => a.kind === "imgur" && a.unusable > 0))
   if (!base.images.length && base.game && !base.imgurImages) {
