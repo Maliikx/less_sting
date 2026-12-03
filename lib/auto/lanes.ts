@@ -1,5 +1,7 @@
 import { canPublishRow, canEldoradoRow, eldoradoBlockers, type ResultRow } from "./rows"
 import { eldoradoChecks } from "./eldoradoChecks"
+import { eldoradoImages } from "./rows"
+import { eldoradoImagePlan } from "../destinations/eldorado/offer"
 
 /**
  * One "lane" per marketplace in the review table: what that site will do / did with the offer, in its own words.
@@ -55,6 +57,19 @@ export function eldoradoLane(r: ResultRow): Lane {
     return { label: "ready", tone: "ready", note: warn.join(" · ") || undefined, game }
   }
   return { label: "check", tone: "check", note: "Needs a look (open the row)", game }
+}
+
+/**
+ * What each site shows as pictures (user 2026-12-03: when they differ, show one image row per site).
+ * GameBoost: the offer's images. Eldorado: its plan (4 + a collage when there are more than 5; imgur screenshots when GameBoost
+ * gets the default image).
+ */
+export function siteImages(r: Pick<ResultRow, "images" | "imgurUrls" | "defaultForImgur">) {
+  const gameboost = r.images
+  const plan = eldoradoImagePlan(eldoradoImages(r))
+  const eldorado = [...plan.singles, ...plan.collage]
+  const differ = plan.collage.length > 0 || eldorado.length !== gameboost.length || eldorado.some((u, i) => u !== gameboost[i])
+  return { gameboost, eldorado: plan, differ }
 }
 
 /** Counts per site for the summary bar. */

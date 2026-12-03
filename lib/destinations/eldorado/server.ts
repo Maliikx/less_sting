@@ -3,6 +3,7 @@ import { EldoradoClient, OFFERS } from "./client"
 import { attributesUrl, LIBRARY_URL, type AttrSpec, type EldoradoGame, type LibraryGame } from "./library"
 import { sameEldoradoTitle, type ImageCheck, type EldoradoDeps, type EldoradoItem, type EldoradoResult } from "./destination"
 import type { EldoradoImage } from "./offer"
+import { makeCollage } from "./collage"
 import { getStateStore, googleSheetsApi } from "../../state/index"
 import { ensureOwnTab, quoteTab } from "../../state/ownTab"
 import { nowStamp } from "../../sheets"
@@ -125,18 +126,48 @@ export function eldoradoServerDeps(): EldoradoDeps {
       return hit?.id ? { id: hit.id, state: hit.offerState } : null
     },
     async uploadImage(url) {
-      if (!/^https:\/\//i.test(url)) return { error: "not an https link" }
-      let blob: Blob
+      const d = await downloadImage(url)
+      return d.blob ? uploadBlob(d.blob) : { error: d.error }
+    },
+    async uploadCollage(urls) {
+      // option A: picture 5 = one collage of the remaining screenshots (downloaded, combined, uploaded to Eldorado)
+      const got = await Promise.all(urls.map(downloadImage))
+      const ok = got.filter((g): g is { blob: Blob } => !!g.blob)
+      if (!ok.length) return { error: got[0]?.error || "no screenshot for the collage could be downloaded", used: 0 }
+      if (ok.length === 1) return { ...(await uploadBlob(ok[0].blob)), used: 1 }
+      let jpeg: Buffer
       try {
-        const res = await fetch(url, { headers: UA })
-        const type = (res.headers.get("content-type") || "").split(";")[0].trim()
-        if (!res.ok) return { error: `image download HTTP ${res.status}` }
-        if (!IMAGE_TYPES.test(type)) return { error: `image type ${type || "unknown"} (Eldorado takes JPEG/PNG/HEIC)` }
-        blob = await res.blob()
-        if (blob.size > IMAGE_MAX_BYTES) return { error: "image larger than 10 MB" }
+        jpeg = await makeCollage(await Promise.all(ok.map(async g => Buffer.from(await g.blob.arrayBuffer()))))
       } catch (e) {
-        return { error: `image download failed: ${e instanceof Error ? e.message : e}` }
+        return { error: `collage could not be made: ${e instanceof Error ? e.message : e}`, used: 0 }
       }
+      return { ...(await uploadBlob(new Blob([new Uint8Array(jpeg)], { type: "image/jpeg" }))), used: ok.length }
+    },
+    async create(body, pause) {
+      const r = await client.create(body, pause)
+      return { status: r.created.status, messages: r.created.messages, id: r.id, paused: r.paused?.ok, pauseError: r.paused && !r.paused.ok ? `HTTP ${r.paused.status} ${r.paused.messages.join("; ")}` : undefined }
+    },
+    async log(item, r) {
+      await appendEldoradoLog([logRow(item, r, nowStamp())])
+    },
+  }
+
+  async function downloadImage(url: string): Promise<{ blob?: Blob; error?: string }> {
+    if (!/^https:\/\//i.test(url)) return { error: "not an https link" }
+    try {
+      const res = await fetch(url, { headers: UA })
+      const type = (res.headers.get("content-type") || "").split(";")[0].trim()
+      if (!res.ok) return { error: `image download HTTP ${res.status}` }
+      if (!IMAGE_TYPES.test(type)) return { error: `image type ${type || "unknown"} (Eldorado takes JPEG/PNG/HEIC)` }
+      const blob = await res.blob()
+      if (blob.size > IMAGE_MAX_BYTES) return { error: "image larger than 10 MB" }
+      return { blob }
+    } catch (e) {
+      return { error: `image download failed: ${e instanceof Error ? e.message : e}` }
+    }
+  }
+
+  async function uploadBlob(blob: Blob): Promise<{ image?: EldoradoImage; error?: string }> {
       const form = new FormData()
       form.append("image", blob, `image.${blob.type.split("/")[1] || "jpg"}`)
       const res = await fetch(`${ELDORADO_BASE}/api/files/me/Offer`, { method: "POST", headers: { authorization: `Bearer ${await auth.token()}`, accept: "application/json" }, body: form })
@@ -150,14 +181,6 @@ export function eldoradoServerDeps(): EldoradoDeps {
       }
       const image = uploadedImage(json)
       return image ? { image } : { error: `Eldorado image upload answered without an image: ${text.slice(0, 200)}` }
-    },
-    async create(body, pause) {
-      const r = await client.create(body, pause)
-      return { status: r.created.status, messages: r.created.messages, id: r.id, paused: r.paused?.ok, pauseError: r.paused && !r.paused.ok ? `HTTP ${r.paused.status} ${r.paused.messages.join("; ")}` : undefined }
-    },
-    async log(item, r) {
-      await appendEldoradoLog([logRow(item, r, nowStamp())])
-    },
   }
 }
 

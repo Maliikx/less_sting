@@ -1,4 +1,4 @@
-import { ELDORADO_LIMITS } from "../destinations/eldorado/offer"
+import { ELDORADO_LIMITS, eldoradoImagePlan } from "../destinations/eldorado/offer"
 import { descriptionTag } from "../offerRules"
 import { validateAttributes } from "../destinations/eldorado/library"
 import type { EldoradoPrep } from "../destinations/eldorado/destination"
@@ -24,7 +24,9 @@ export function eldoradoChecks(
   if (!images.length) out.push({ level: "error", message: "No images (Eldorado needs at least one)" })
   else {
     if (!row.images.length) out.push({ level: "info", message: `Screenshots only on imgur: ${images.length} imgur image(s) are uploaded to Eldorado (GameBoost cannot use them)` })
-    if (images.length > ELDORADO_LIMITS.images) out.push({ level: "info", message: `${images.length} images: the first ${ELDORADO_LIMITS.images} are used on Eldorado` })
+    const plan = eldoradoImagePlan(images)
+    if (plan.collage.length)
+      out.push({ level: "info", message: `${images.length} images: Eldorado gets ${plan.singles.length} pictures + picture ${ELDORADO_LIMITS.images} = a collage of ${plan.collage.length}${plan.dropped ? ` (${plan.dropped} more left out)` : ""}` })
     const checked = p?.status === "ok" ? p.images : undefined
     if (checked) {
       const bad = checked.filter(c => !c.ok)

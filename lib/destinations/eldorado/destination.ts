@@ -1,4 +1,4 @@
-import { buildAccountOffer, DEFAULT_ELDORADO_DELIVERY, ELDORADO_LIMITS, type EldoradoDelivery, type EldoradoImage } from "./offer"
+import { buildAccountOffer, DEFAULT_ELDORADO_DELIVERY, ELDORADO_LIMITS, eldoradoImagePlan, type EldoradoDelivery, type EldoradoImage } from "./offer"
 import { fillAttributes, matchEldoradoGame, validateAttributes, type AttrSpec, type EldoradoGame, type LibraryGame, type OfferAttribute } from "./library"
 import type { PublishSettings } from "../types"
 
@@ -79,6 +79,8 @@ export type EldoradoDeps = {
   findByTitle: (title: string) => Promise<{ id: string; state?: string } | null>
   /** Download the image and upload it to Eldorado; returns Eldorado's stored image or an error text. */
   uploadImage: (url: string) => Promise<{ image?: EldoradoImage; error?: string }>
+  /** Download these screenshots, combine them into ONE grid picture and upload it (Eldorado's 5-picture limit, option A). */
+  uploadCollage: (urls: string[]) => Promise<{ image?: EldoradoImage; error?: string; used: number }>
   /** Create; `pause` = draft (paused at once). `paused` tells whether that pause worked. */
   create: (body: Record<string, unknown>, pause: boolean) => Promise<{ status: number; messages: string[]; id?: string; paused?: boolean; pauseError?: string }>
   log: (item: EldoradoItem, r: EldoradoResult) => Promise<void>
@@ -137,11 +139,19 @@ async function publishOne(item: EldoradoItem, settings: EldoradoSettings, deps: 
 
   const images: EldoradoImage[] = []
   const imageErrors: string[] = []
-  for (const url of item.images) {
-    if (images.length >= ELDORADO_LIMITS.images) break
+  const plan = eldoradoImagePlan(item.images)
+  for (const url of plan.singles) {
     const up = await deps.uploadImage(url)
     if (up.image) images.push(up.image)
     else imageErrors.push(up.error || "upload failed")
+  }
+  let collageNote: string | undefined
+  if (plan.collage.length) {
+    const c = await deps.uploadCollage(plan.collage)
+    if (c.image) {
+      images.push(c.image)
+      collageNote = `picture ${images.length} is a collage of ${c.used} screenshot(s)`
+    } else imageErrors.push(`collage: ${c.error || "upload failed"}`)
   }
   if (!images.length) return fail(`No image could be uploaded to Eldorado: ${imageErrors[0] || "the offer has no images"}`, { game, defaulted })
 
@@ -152,8 +162,8 @@ async function publishOne(item: EldoradoItem, settings: EldoradoSettings, deps: 
   })
   if (!built.ok) return fail(built.error, { game, defaulted })
   const warnings = [...built.warnings]
-  const skipped = item.images.length - images.length - imageErrors.length
-  if (skipped > 0) warnings.push(`${skipped} image(s) left out (Eldorado allows ${ELDORADO_LIMITS.images})`)
+  if (collageNote) warnings.push(collageNote)
+  if (plan.dropped > 0) warnings.push(`${plan.dropped} image(s) left out (Eldorado: 4 pictures + 1 collage of up to 9)`)
   if (imageErrors.length) warnings.push(`${imageErrors.length} image(s) could not be uploaded`)
   if (defaulted.length) warnings.push(`set to the lowest value (not on the page): ${defaulted.join(", ")}`)
 

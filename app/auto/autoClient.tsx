@@ -24,7 +24,7 @@ import type { GameRef } from "@/lib/auto/games"
 import type { EldoradoPrep, EldoradoResult } from "@/lib/destinations/eldorado/destination"
 import { describeAttribute, type OfferAttribute } from "@/lib/destinations/eldorado/library"
 import { eldoradoChecks } from "@/lib/auto/eldoradoChecks"
-import { eldoradoLane, gameboostLane, laneSummary, type Lane, type LaneTone } from "@/lib/auto/lanes"
+import { eldoradoLane, gameboostLane, laneSummary, siteImages, type Lane, type LaneTone } from "@/lib/auto/lanes"
 import { DEFAULT_ELDORADO_DELIVERY, ELDORADO_ACCOUNT_DELIVERY, isEldoradoDelivery, type EldoradoDelivery } from "@/lib/destinations/eldorado/offer"
 import type { EldoradoGame } from "@/lib/destinations/eldorado/library"
 
@@ -798,12 +798,20 @@ export default function AutoClient() {
                               <div className="text-neutral-500">{r.priceInput}{r.priceText ? ` of ${r.priceText}` : ""}</div>
                             </td>
                             <td className="p-1.5">
-                              {r.images.length || (r.imgurUrls?.length ? 0 : "0")}
+                              {showGb && wantsEldorado && siteImages(r).differ ? (
+                                <>
+                                  <div className="text-sky-400" title="Pictures on GameBoost">GB {r.images.length}</div>
+                                  <div className="text-yellow-300" title="Pictures on Eldorado (max 5; picture 5 may be a collage)">
+                                    ELD {(() => { const p = siteImages(r).eldorado; return p.singles.length + (p.collage.length ? 1 : 0) })()}
+                                    {siteImages(r).eldorado.collage.length > 0 && <span className="text-[10px]"> (collage)</span>}
+                                  </div>
+                                </>
+                              ) : r.images.length || (r.imgurUrls?.length ? 0 : "0")}
                               {r.albumImages && <div><span className="rounded bg-neutral-600 px-1">album</span></div>}
                               {r.defaultForImgur ? (
                                 <>
-                                  <div><span className="rounded bg-sky-700 px-1 font-semibold" title="GameBoost gets the game's default image: the real screenshots are only on imgur, which GameBoost refuses">default on GB</span></div>
-                                  <div><span className="rounded bg-yellow-400 px-1 font-semibold text-black" title="The real imgur screenshots are uploaded to Eldorado">imgur {r.imgurUrls?.length} → Eldorado</span></div>
+                                  <div><span className="rounded bg-sky-700 px-1 font-semibold" title="GameBoost gets the game's default image: the real screenshots are only on imgur, which GameBoost refuses; Eldorado gets the imgur screenshots">default on GB</span></div>
+                                  {!(showGb && wantsEldorado) && <div><span className="rounded bg-yellow-400 px-1 font-semibold text-black" title="The real imgur screenshots are uploaded to Eldorado">imgur → Eldorado</span></div>}
                                 </>
                               ) : r.defaultImage && <div><span className="rounded bg-neutral-600 px-1">default</span></div>}
                               {!r.images.length && !!r.imgurUrls?.length && <div><span className="rounded bg-red-700 px-1 font-semibold" title="Screenshots only on imgur: GameBoost refuses them; they are uploaded to Eldorado">imgur {r.imgurUrls.length}</span></div>}
@@ -935,20 +943,13 @@ function Details({ row, onEdit, locked, gameboost, eldorado, eldoradoDelivery }:
         <label className="block"><span className="text-neutral-400">Image links (one per line; GameBoost does not accept imgur; Eldorado uses the first 5)</span>
           <textarea className={`${field} font-mono`} rows={3} value={row.images.join("\n")} disabled={locked} onChange={e => onEdit({ images: e.target.value.split(/\s+/).map(s => s.trim()).filter(Boolean), defaultImage: false, defaultForImgur: false })} />
         </label>
-        {!row.images.length && !!row.imgurUrls?.length && (
+        {!eldorado && !row.images.length && !!row.imgurUrls?.length && (
           <div className="rounded bg-neutral-800 p-2">
             <p className="text-neutral-400">imgur screenshots (<span className="text-yellow-300">uploaded to Eldorado</span>; <span className="text-sky-400">GameBoost refuses imgur: add other links above for GameBoost</span>)</p>
             <ul className="font-mono text-[11px] text-neutral-400">{row.imgurUrls.map(u => <li key={u}><a href={u} target="_blank" rel="noreferrer" className="underline">{u}</a></li>)}</ul>
           </div>
         )}
-        {row.images.length > 0 && (
-          <div className="flex flex-wrap gap-1">
-            {row.images.slice(0, 10).map(u => (
-              // eslint-disable-next-line @next/next/no-img-element
-              <a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="" className="h-16 w-24 rounded object-cover" /></a>
-            ))}
-          </div>
-        )}
+        <ImageRows row={row} gameboost={gameboost} eldorado={eldorado} />
       </div>
       <div className="space-y-3">
         {eldorado && <EldoradoDetails row={row} onEdit={onEdit} delivery={eldoradoDelivery} />}
@@ -1012,6 +1013,54 @@ function Details({ row, onEdit, locked, gameboost, eldorado, eldoradoDelivery }:
       </div>
     </div>
   )
+}
+
+/** A small picture that opens the full image. */
+function Thumb({ url, className = "h-16 w-24" }: { url: string; className?: string }) {
+  return (
+    <a href={url} target="_blank" rel="noreferrer">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={url} alt="" className={`${className} rounded object-cover`} />
+    </a>
+  )
+}
+
+/**
+ * Pictures per site (user 2026-12-03): one row when both sites get the same pictures; when they differ (Eldorado's collage,
+ * imgur screenshots with the default image on GameBoost) a blue GameBoost row and a yellow Eldorado row.
+ */
+function ImageRows({ row, gameboost, eldorado }: { row: ResultRow; gameboost: boolean; eldorado: boolean }) {
+  const { gameboost: gb, eldorado: eld, differ } = siteImages(row)
+  const gbRow = gb.length > 0 && (
+    <div className="flex flex-wrap gap-1">{gb.slice(0, 10).map(u => <Thumb key={u} url={u} />)}</div>
+  )
+  const eldRow = (
+    <div className="flex flex-wrap items-start gap-1">
+      {eld.singles.map(u => <Thumb key={u} url={u} />)}
+      {eld.collage.length > 0 && (
+        <div className="rounded ring-2 ring-yellow-400" title={`Picture 5 = one collage of these ${eld.collage.length} screenshots`}>
+          <div className={`grid h-16 w-24 gap-px overflow-hidden rounded ${eld.collage.length <= 1 ? "grid-cols-1" : eld.collage.length <= 4 ? "grid-cols-2" : "grid-cols-3"}`}>
+            {eld.collage.map(u => (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img key={u} src={u} alt="" className="h-full w-full object-cover" />
+            ))}
+          </div>
+          <div className="px-1 text-[10px] text-yellow-300">collage of {eld.collage.length}</div>
+        </div>
+      )}
+      {eld.dropped > 0 && <span className="self-center text-neutral-400">+{eld.dropped} not used</span>}
+    </div>
+  )
+  if (gameboost && eldorado && differ) {
+    return (
+      <div className="space-y-2">
+        <div><p className="mb-1 text-sky-400">GameBoost pictures ({gb.length}){row.defaultForImgur ? " · the game's default image" : ""}</p>{gbRow || <span className="text-neutral-500">none</span>}</div>
+        <div><p className="mb-1 text-yellow-300">Eldorado pictures ({eld.singles.length + (eld.collage.length ? 1 : 0)} of 5){eld.collage.length ? ` · picture 5 combines ${eld.collage.length}` : ""}</p>{eldRow}</div>
+      </div>
+    )
+  }
+  if (eldorado && !gameboost) return <div><p className="mb-1 text-yellow-300">Eldorado pictures</p>{eldRow}</div>
+  return gbRow || null
 }
 
 function DefaultImageInput({ game, count, disabled, onSave }: { game: NonNullable<ResultRow["game"]>; count: number; disabled: boolean; onSave: (url: string) => Promise<void> }) {

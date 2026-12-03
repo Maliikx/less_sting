@@ -59,6 +59,22 @@ export function fitDescription(description: string, seller: string, link: string
   return { text: `${body}\n\n${tag}`, cut: true }
 }
 
+/** Screenshots that fit in Eldorado's collage (picture 5): a 3x3 grid. */
+export const COLLAGE_MAX = 9
+
+/**
+ * Eldorado allows 5 pictures (user decision 2026-12-03, option A): up to 5 screenshots -> all as they are; more -> the first
+ * 4 as they are and picture 5 = ONE collage of the next screenshots (up to 9, a 3x3 grid), so up to 13 are shown.
+ * Pure: used by the server to upload and by the page to show what Eldorado will get.
+ */
+export function eldoradoImagePlan(images: string[]): { singles: string[]; collage: string[]; dropped: number } {
+  const list = [...new Set(images.filter(Boolean))]
+  if (list.length <= ELDORADO_LIMITS.images) return { singles: list, collage: [], dropped: 0 }
+  const singles = list.slice(0, ELDORADO_LIMITS.images - 1)
+  const collage = list.slice(ELDORADO_LIMITS.images - 1, ELDORADO_LIMITS.images - 1 + COLLAGE_MAX)
+  return { singles, collage, dropped: list.length - singles.length - collage.length }
+}
+
 export type EldoradoImage = { smallImage: string; largeImage: string; originalSizeImage: string }
 const img = (u: string): EldoradoImage => ({ smallImage: u, largeImage: u, originalSizeImage: u })
 

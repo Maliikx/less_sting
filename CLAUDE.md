@@ -122,7 +122,14 @@ offers are offered for bulk deletion after confirmation. Reliability over speed:
   (DEFAULT_IMG), marked ("default on GB" badge, warn flag, sheet NOTE "default image (real screenshots only on imgur, used on
   Eldorado)"); Eldorado still uploads the real imgur screenshots (rows.ts defaultForImgurPatch / imgurAcceptedByEldorado;
   prepare returns `gameDefaultImage` for imgur rows without applying it). No default image set -> asked once per game.
-  5-IMAGE LIMIT: proposed (not built, waiting for the user): collage images made with sharp and uploaded to Eldorado.
+  5-IMAGE LIMIT (user chose option A, 2026-12-03): up to 5 screenshots -> all as they are; more -> pictures 1-4 as they are and
+  picture 5 = ONE collage (lib/destinations/eldorado/collage.ts, sharp; grid 2x1 / 2x2 / 3x3 of 800x450 cells, every screenshot
+  whole/letterboxed, JPEG q85) of the next up to 9, uploaded to Eldorado like any picture; beyond 13 left out (warning).
+  offer.ts eldoradoImagePlan is shared by the server and the page. sharp is now a direct dependency (was only Next's).
+  Collage refused -> the offer still goes out with pictures 1-4 and says why.
+  USER 2026-12-03: when the pictures differ per site (collage, default image on GameBoost for imgur offers) the row details show a
+  blue "GameBoost pictures" row and a yellow "Eldorado pictures" row (collage shown as a mini grid "collage of N"); the Images
+  column shows "GB n / ELD n (collage)" (lanes.ts siteImages).
 - If FunPay blocks the server: never loop faster or rotate addresses. Plan A slower + backoff + cache; Plan B capture HTML in the employee's
   browser and send it to the app; Plan C paid fetching service (ask before spending money).
 

@@ -55,6 +55,7 @@ function fakeDeps(over: Partial<EldoradoDeps> = {}) {
     saveGame: async (c, g, by) => void (saved.set(c, g), log.push(`save ${c}=${g.gameId} ${by}`)),
     findByTitle: async () => null,
     uploadImage: async url => (log.push(`upload ${url}`), { image: { smallImage: `${url}-s`, largeImage: `${url}-l`, originalSizeImage: `${url}-o` } }),
+    uploadCollage: async urls => (log.push(`collage ${urls.length}`), { image: { smallImage: "c-s", largeImage: "c-l", originalSizeImage: "c-o" }, used: urls.length }),
     create: async (b, pause) => ((body = b), log.push(pause ? "create+pause" : "create"), { status: 201, messages: [], id: "uuid-1", paused: pause ? true : undefined }),
     log: async (_i, r) => void log.push(`log ${r.status}`),
     ...over,
@@ -69,7 +70,8 @@ test("eldorado publish: link+price+seller is enough: game matched + remembered, 
   assert.equal(r.status, "created")
   assert.equal(r.paused, true)
   assert.deepEqual(r.game, { gameId: "73", name: "Raid: Shadow Legends" })
-  assert.equal(f.log.filter(l => l.startsWith("upload")).length, 5, "only 5 images uploaded")
+  assert.equal(f.log.filter(l => l.startsWith("upload")).length, 4, "7 screenshots: 4 uploaded as they are...")
+  assert.ok(f.log.includes("collage 3"), "...and the other 3 as ONE collage (option A)")
   assert.ok(f.log.includes("save 900=73 auto") && f.log.at(-1) === "log created")
   const d = f.body()!.details
   assert.equal(d.offerImages.length, 5)
@@ -77,7 +79,8 @@ test("eldorado publish: link+price+seller is enough: game matched + remembered, 
   assert.equal(d.guaranteedDeliveryTime, "Day1", "Eldorado account offers: 20 minutes or 1 day; default 1 day")
   assert.equal(d.pricing.pricePerUnit.amount, 325)
   assert.ok(f.body()!.augmentedGame.offerAttributes.some((a: any) => a.id === "raid-level-numeric" && a.value === 62))
-  assert.ok(r.warnings!.some(w => /2 image/.test(w)) && r.warnings!.some(w => /lowest value/.test(w)))
+  assert.equal(d.offerImages[4].largeImage, "c-l", "picture 5 = the collage")
+  assert.ok(r.warnings!.some(w => /picture 5 is a collage of 3/.test(w)) && r.warnings!.some(w => /lowest value/.test(w)))
 })
 
 test("eldorado publish: unknown game asks once; duplicate title not created; refused upload / create / pause are reported", async () => {
@@ -94,7 +97,7 @@ test("eldorado publish: unknown game asks once; duplicate title not created; ref
   assert.equal(dup[0].status, "duplicate")
   assert.ok(!f.log.includes("create+pause") && f.log.includes("log duplicate"))
 
-  f = fakeDeps({ uploadImage: async () => ({ error: "Eldorado image upload HTTP 403" }) })
+  f = fakeDeps({ uploadImage: async () => ({ error: "Eldorado image upload HTTP 403" }), uploadCollage: async () => ({ error: "Eldorado image upload HTTP 403", used: 0 }) })
   const noImg = await publishToEldorado([ITEM], SETTINGS, f.deps)
   assert.equal(noImg[0].status, "failed")
   assert.match(noImg[0].error!, /403/)
@@ -166,7 +169,7 @@ test("eldorado prepare: game + required details ready for review; unknown game a
   const checks = eldoradoChecks({ ...ITEM, title: "t".repeat(170), eldoradoPrep: p })
   const text = checks.map(c => c.message).join(" | ")
   assert.match(text, /shortened to 160/)
-  assert.match(text, /first 5 are used/)
+  assert.match(text, /4 pictures \+ picture 5 = a collage of 3/)
   assert.match(text, /lowest value: .*Power/)
   assert.ok(!checks.some(c => c.level === "error"))
   assert.ok(eldoradoChecks({ ...ITEM, images: [], eldoradoPrep: p }).some(c => c.level === "error"))
@@ -326,4 +329,12 @@ test("user 2026-12-03: imgur-only + Eldorado accepts the screenshots -> GameBoos
   assert.equal(defaultForImgurPatch({ ...row, eldoradoPrep: prep(false) } as unknown as ResultRow), null)
   assert.equal(defaultForImgurPatch({ ...row, gameDefaultImage: undefined } as ResultRow), null)
   assert.ok(defaultForImgurPatch({ ...row, gameDefaultImage: undefined } as ResultRow, "https://cdn.example.com/x.png"), "a default image saved on the page is used")
+})
+
+test("collage refused -> the offer still goes out with the 4 pictures, and says why", async () => {
+  const f = fakeDeps({ uploadCollage: async () => ({ error: "image download HTTP 429", used: 0 }) })
+  const [r] = await publishToEldorado([ITEM], SETTINGS, f.deps)
+  assert.equal(r.status, "created")
+  assert.equal(f.body()!.details.offerImages.length, 4)
+  assert.ok(r.warnings!.some(w => /could not be uploaded/.test(w)))
 })
