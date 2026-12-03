@@ -37,8 +37,9 @@ export function eldoradoLane(r: ResultRow): Lane {
   const p = r.eldoradoPrep
   const game = e?.game?.name || (p?.status === "ok" ? p.game.name : undefined)
   if (e?.status === "created") {
+    if (e.listed) return { label: "listed", tone: "done", id: e.offerId?.slice(0, 8), note: e.warnings?.join(" · ") || "On sale on Eldorado", game }
     return e.paused
-      ? { label: "paused", tone: "done", id: e.offerId?.slice(0, 8), note: e.warnings?.join(" · ") || "Created and paused (testing)", game }
+      ? { label: "paused", tone: "done", id: e.offerId?.slice(0, 8), note: e.warnings?.join(" · ") || "Created as a draft (paused, not for sale)", game }
       : { label: "ON SALE", tone: "alert", id: e.offerId?.slice(0, 8), note: "Created but NOT paused: pause it on Eldorado", game }
   }
   if (e?.status === "duplicate") return { label: "already there", tone: "muted", note: e.error, game }

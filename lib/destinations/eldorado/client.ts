@@ -4,7 +4,8 @@ import { ELDORADO_BASE, type EldoradoAuth, type FetchLike } from "./auth"
  * Small Eldorado Seller API client (paths from the OpenAPI description, v1 only).
  * The spec marks a `swagger: "Swager request"` header as required; calls go without it first and are retried once
  * with it only if Eldorado's 400 mentions it. Never logs the token.
- * TESTING PHASE (user 2026-12-02): every offer we create is PAUSED straight away (createPaused).
+ * Draft = created then PAUSED straight away (Eldorado has no draft state); "List immediately" = created and left active
+ * (user 2026-12-03; until then every offer was paused while testing).
  */
 
 export const OFFERS = "/api/v1/account-management/me/offers"
@@ -47,12 +48,18 @@ export class EldoradoClient {
   getMyOffer = (id: string) => this.call("GET", `${OFFERS}/${encodeURIComponent(id)}`)
   pause = (id: string) => this.call("PUT", `${OFFERS}/${encodeURIComponent(id)}/pause`)
 
-  /** Create, then pause at once (testing phase). If the pause fails the caller MUST show it loudly: the offer is on sale. */
-  async createPaused(body: Record<string, unknown>) {
+  resume = (id: string) => this.call("PUT", `${OFFERS}/${encodeURIComponent(id)}/resume`)
+
+  /** Create; with `pause` also pause at once (= draft). If that pause fails the caller MUST show it loudly: the offer is on sale. */
+  async create(body: Record<string, unknown>, pause: boolean) {
     const created = await this.call("POST", OFFERS, body)
     const id = (created.json as { id?: string } | undefined)?.id
     if (!created.ok || !id) return { created, id: undefined, paused: undefined }
+    if (!pause) return { created, id, paused: undefined }
     const paused = await this.pause(id)
     return { created, id, paused }
   }
+
+  /** Create + pause (used by the /eldorado test form). */
+  createPaused = (body: Record<string, unknown>) => this.create(body, true)
 }

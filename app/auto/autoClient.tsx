@@ -13,7 +13,7 @@ import { EMPLOYEES } from "@/lib/employees"
 import { eldoradoItemOf, revalidate, toPublishItem, type ReviewRow } from "@/lib/auto/review"
 import {
   actionTargets, badFieldsOf, canPublishRow, isSelectable, newRow, parseFieldInput, pruneSelection, rowProblem, rowsFromPaste, rowsToPrepare,
-  selectAll, selectCreated, selectReady, publishTargets, eldoradoImages, type InputRow, type ResultRow, type Sites,
+  selectAll, selectCreated, selectReady, publishTargets, eldoradoImages, imgurAcceptedByEldorado, defaultForImgurPatch, type InputRow, type ResultRow, type Sites,
 } from "@/lib/auto/rows"
 import { diffWords, titleChanged } from "@/lib/auto/diff"
 import { defaultImageProblem } from "@/lib/auto/defaultImages"
@@ -105,7 +105,6 @@ function SiteSummary({ site, counts }: { site: "gameboost" | "eldorado"; counts:
     <div className={`flex flex-wrap items-center gap-1.5 rounded border-l-4 bg-neutral-800/70 px-2 py-1.5 ${border}`}>
       <b>{SITE_NAME[site]}</b>
       {Object.entries(counts).map(([k, n]) => <span key={k} className="rounded bg-neutral-700 px-1.5 py-0.5 text-neutral-100">{k} {n}</span>)}
-      {site === "eldorado" && <span className="text-neutral-400">· created paused while testing</span>}
     </div>
   )
 }
@@ -303,7 +302,9 @@ export default function AutoClient() {
   const noImages = useMemo(() => {
     const m = new Map<number, { game: NonNullable<ResultRow["game"]>; keys: string[] }>()
     for (const r of rows) {
-      if (r.result || !r.game || r.images.length || r.imgurImages || r.status === "duplicate" || r.status === "dead") continue
+      // imgur-only offers need a default image only when Eldorado accepted their screenshots (they then go to GameBoost with it)
+      const imgurWaiting = r.imgurImages && imgurAcceptedByEldorado(r) && !r.gameDefaultImage
+      if (r.result || !r.game || r.images.length || (r.imgurImages && !imgurWaiting) || r.status === "duplicate" || r.status === "dead") continue
       const g = m.get(r.game.id) || { game: r.game, keys: [] }
       g.keys.push(r.key)
       m.set(r.game.id, g)
@@ -315,6 +316,10 @@ export default function AutoClient() {
     updateRows(prev =>
       prev.map(r => {
         if (r.result || r.game?.id !== game.id || r.images.length) return r
+        if (r.imgurImages) {
+          const patch = defaultForImgurPatch({ ...r, gameDefaultImage: url })
+          return patch ? { ...(revalidate({ ...r, ...patch, gameDefaultImage: url } as ReviewRow) as ResultRow), key: r.key } : { ...r, gameDefaultImage: url }
+        }
         const flags = [...r.flags.filter(f => f.code !== "default_image"), { level: "warn" as const, code: "default_image", message: `No images on the offer: the default image for ${game.name} is used` }]
         return { ...(revalidate({ ...r, images: [url], defaultImage: true, flags } as ReviewRow) as ResultRow), key: r.key }
       })
@@ -334,7 +339,7 @@ export default function AutoClient() {
     const mode = settings.listNow ? "LISTED for sale right away" : "created as hidden DRAFTS"
     const parts = [
       list.length ? `${list.length} offer(s) to GameBoost (${mode})` : "",
-      eld.length ? `${eld.length} offer(s) to Eldorado (created, then PAUSED at once: testing phase)` : "",
+      eld.length ? `${eld.length} offer(s) to Eldorado (${settings.listNow ? "LISTED for sale right away" : "created as drafts = paused"})` : "",
     ].filter(Boolean)
     if (!window.confirm(`Publish ${parts.join(" and ")} for seller ${(list[0] || eld[0]).seller}? Everything is logged to the sheet.`)) return
     setError(null)
@@ -403,7 +408,15 @@ export default function AutoClient() {
             eldoradoPicks: eldPicks,
           })
           const byRef = new Map(data.results.map(x => [x.ref, x]))
-          updateRows(prev => prev.map(r => (byRef.has(r.key) ? { ...r, eldoradoPrep: byRef.get(r.key) } : r)))
+          updateRows(prev =>
+            prev.map(r => {
+              if (!byRef.has(r.key)) return r
+              const next = { ...r, eldoradoPrep: byRef.get(r.key) }
+              // imgur-only screenshots accepted by Eldorado: GameBoost gets the game's default image (marked)
+              const patch = defaultForImgurPatch(next)
+              return patch ? { ...(revalidate({ ...next, ...patch } as ReviewRow) as ResultRow), key: r.key } : next
+            })
+          )
         } catch (e) {
           const msg = `Eldorado details could not be prepared: ${e instanceof Error ? e.message : e}`
           updateRows(prev => prev.map(r => (chunk.some(c => c.key === r.key) ? { ...r, eldoradoPrep: { ref: r.key, status: "error", message: msg } } : r)))
@@ -438,7 +451,7 @@ export default function AutoClient() {
         const data = await postJson<{ results: EldoradoResult[] }>("/api/auto/eldorado", {
           items: chunk.map(r => eldoradoItemOf(r)),
           settings: {
-            listNow: false,
+            listNow: settings.listNow,
             deliveryDuration: Number(settings.deliveryDuration),
             deliveryUnit: settings.deliveryUnit,
             defaultDescription: settings.defaultDescription || undefined,
@@ -457,13 +470,23 @@ export default function AutoClient() {
         setBusy({ what: "Publishing to Eldorado", done: Math.min(list.length, i + chunk.length), total: list.length })
       }
       if (counts.notPaused) setError(`⚠ ${counts.notPaused} Eldorado offer(s) were created but could NOT be paused: they are on sale. Pause them on Eldorado now.`)
-      return `${counts.created} offer(s) created on Eldorado (paused)${counts.failed ? `, ${counts.failed} failed (see the rows)` : ""}.`
+      return `${counts.created} offer(s) ${settings.listNow ? "listed" : "created as drafts (paused)"} on Eldorado${counts.failed ? `, ${counts.failed} failed (see the rows)` : ""}.`
     } catch (e) {
       setError(`Eldorado: ${e instanceof Error ? e.message : String(e)}. Pressing Publish again is safe: offers already on Eldorado are found by title and not created twice.`)
       return null
     } finally {
       setBusy(null)
     }
+  }
+
+  /** Eldorado: list (resume) or pause created offers, one call per offer, after a confirmation. */
+  async function setEldoradoState(list: ResultRow[], action: "resume" | "pause") {
+    if (!list.length) return
+    if (!window.confirm(`${action === "resume" ? "Put" : "Pause"} ${list.length} offer(s) ${action === "resume" ? "ON SALE" : "(not for sale)"} on Eldorado?`)) return
+    await runOnOffers(list, action === "resume" ? "Listing on Eldorado" : "Pausing on Eldorado", async r => {
+      await postJson("/api/eldorado/pause", { offerId: r.eldorado!.offerId, action })
+      return { eldorado: { ...r.eldorado!, paused: action === "pause", listed: action === "resume", warnings: undefined } }
+    })
   }
 
   /** One GameBoost call per offer, one after another (stays far below the write limits). */
@@ -677,7 +700,7 @@ export default function AutoClient() {
                           {ELDORADO_ACCOUNT_DELIVERY.map(([c, t]) => <option key={c} value={c}>{t}</option>)}
                         </select>
                       </label>
-                      <span className="rounded border border-yellow-400 px-2 py-0.5 text-yellow-300">Eldorado offers are created PAUSED (testing)</span>
+
                     </>
                   )}
                   <span className="text-neutral-300">{showGb && <span className="text-sky-400">GameBoost </span>}delivery {formatDelivery(Number(settings.deliveryDuration) || 1, settings.deliveryUnit)} · seller {settings.seller || "—"}</span>
@@ -713,8 +736,15 @@ export default function AutoClient() {
                 <span className="mx-1 h-5 w-px bg-neutral-600" />
                 <Button size="sm" onClick={publish} disabled={!!busy || !pub.count} className={`${SITE_CLS[settings.sites]} hover:opacity-90`}
                   title={`GameBoost: ${pub.gameboost.length} · Eldorado: ${pub.eldorado.length}`}>
-                  Publish{showGb ? ` ${pub.gameboost.length} to GameBoost${settings.listNow ? " (listed)" : " (draft)"}` : ""}{settings.sites === "both" ? " +" : ""}{wantsEldorado ? ` ${pub.eldorado.length} to Eldorado (paused)` : ""}
+                  Publish{showGb ? ` ${pub.gameboost.length} to GameBoost${settings.listNow ? " (listed)" : " (draft)"}` : ""}{settings.sites === "both" ? " +" : ""}{wantsEldorado ? ` ${pub.eldorado.length} to Eldorado${settings.listNow ? " (listed)" : " (draft)"}` : ""}
                 </Button>
+                {rows.some(r => r.eldorado?.status === "created") && (
+                  <span className="flex flex-wrap items-center gap-1 rounded border border-yellow-400/70 px-1.5 py-1">
+                    <span className="font-semibold text-yellow-300">Eldorado:</span>
+                    <Button size="sm" onClick={() => setEldoradoState(targets.eldoradoList, "resume")} disabled={!!busy || !targets.eldoradoList.length} className="bg-emerald-600 hover:bg-emerald-500">List now ({targets.eldoradoList.length})</Button>
+                    <Button size="sm" variant="secondary" onClick={() => setEldoradoState(targets.eldoradoPause, "pause")} disabled={!!busy || !targets.eldoradoPause.length}>Pause ({targets.eldoradoPause.length})</Button>
+                  </span>
+                )}
                 {selectCreated(rows).size > 0 && (
                   <span className="flex flex-wrap items-center gap-1 rounded border border-sky-600/70 px-1.5 py-1">
                     <span className="font-semibold text-sky-400">GameBoost:</span>
@@ -770,7 +800,12 @@ export default function AutoClient() {
                             <td className="p-1.5">
                               {r.images.length || (r.imgurUrls?.length ? 0 : "0")}
                               {r.albumImages && <div><span className="rounded bg-neutral-600 px-1">album</span></div>}
-                              {r.defaultImage && <div><span className="rounded bg-neutral-600 px-1">default</span></div>}
+                              {r.defaultForImgur ? (
+                                <>
+                                  <div><span className="rounded bg-sky-700 px-1 font-semibold" title="GameBoost gets the game's default image: the real screenshots are only on imgur, which GameBoost refuses">default on GB</span></div>
+                                  <div><span className="rounded bg-yellow-400 px-1 font-semibold text-black" title="The real imgur screenshots are uploaded to Eldorado">imgur {r.imgurUrls?.length} → Eldorado</span></div>
+                                </>
+                              ) : r.defaultImage && <div><span className="rounded bg-neutral-600 px-1">default</span></div>}
                               {!r.images.length && !!r.imgurUrls?.length && <div><span className="rounded bg-red-700 px-1 font-semibold" title="Screenshots only on imgur: GameBoost refuses them; they are uploaded to Eldorado">imgur {r.imgurUrls.length}</span></div>}
                             </td>
                             {showGb && (
@@ -898,7 +933,7 @@ function Details({ row, onEdit, locked, gameboost, eldorado, eldoradoDelivery }:
           </div>
         </div>
         <label className="block"><span className="text-neutral-400">Image links (one per line; GameBoost does not accept imgur; Eldorado uses the first 5)</span>
-          <textarea className={`${field} font-mono`} rows={3} value={row.images.join("\n")} disabled={locked} onChange={e => onEdit({ images: e.target.value.split(/\s+/).map(s => s.trim()).filter(Boolean), defaultImage: false })} />
+          <textarea className={`${field} font-mono`} rows={3} value={row.images.join("\n")} disabled={locked} onChange={e => onEdit({ images: e.target.value.split(/\s+/).map(s => s.trim()).filter(Boolean), defaultImage: false, defaultForImgur: false })} />
         </label>
         {!row.images.length && !!row.imgurUrls?.length && (
           <div className="rounded bg-neutral-800 p-2">

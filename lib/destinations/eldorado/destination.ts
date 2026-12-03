@@ -62,6 +62,8 @@ export type EldoradoResult = {
   status: "created" | "duplicate" | "failed" | "needs_game"
   offerId?: string
   paused?: boolean
+  /** Created and left on sale ("List immediately"). */
+  listed?: boolean
   game?: EldoradoGame
   error?: string
   warnings?: string[]
@@ -77,7 +79,8 @@ export type EldoradoDeps = {
   findByTitle: (title: string) => Promise<{ id: string; state?: string } | null>
   /** Download the image and upload it to Eldorado; returns Eldorado's stored image or an error text. */
   uploadImage: (url: string) => Promise<{ image?: EldoradoImage; error?: string }>
-  createPaused: (body: Record<string, unknown>) => Promise<{ status: number; messages: string[]; id?: string; paused?: boolean; pauseError?: string }>
+  /** Create; `pause` = draft (paused at once). `paused` tells whether that pause worked. */
+  create: (body: Record<string, unknown>, pause: boolean) => Promise<{ status: number; messages: string[]; id?: string; paused?: boolean; pauseError?: string }>
   log: (item: EldoradoItem, r: EldoradoResult) => Promise<void>
 }
 
@@ -154,8 +157,9 @@ async function publishOne(item: EldoradoItem, settings: EldoradoSettings, deps: 
   if (imageErrors.length) warnings.push(`${imageErrors.length} image(s) could not be uploaded`)
   if (defaulted.length) warnings.push(`set to the lowest value (not on the page): ${defaulted.join(", ")}`)
 
-  const c = await deps.createPaused(built.body)
+  const draft = settings.listNow !== true
+  const c = await deps.create(built.body, draft)
   if (!c.id) return fail(`Eldorado refused the offer (HTTP ${c.status}): ${c.messages.join("; ") || "no reason given"}`, { game, defaulted })
-  if (!c.paused) warnings.push(`⚠ created but NOT paused (${c.pauseError || "pause failed"}): it is ON SALE, pause it on Eldorado`)
-  return { ref: item.ref, status: "created", offerId: c.id, paused: !!c.paused, game, defaulted, warnings }
+  if (draft && !c.paused) warnings.push(`⚠ created but NOT paused (${c.pauseError || "pause failed"}): it is ON SALE, pause it on Eldorado`)
+  return { ref: item.ref, status: "created", offerId: c.id, paused: draft && !!c.paused, listed: !draft, game, defaulted, warnings }
 }

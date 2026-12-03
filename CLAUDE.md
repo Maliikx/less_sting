@@ -65,7 +65,10 @@ offers are offered for bulk deletion after confirmation. Reliability over speed:
   images on EVERY offer are Eldorado-hosted FILE NAMES ("<userId>_Offer_<time>_<n>Small.png"), uploaded via the website; main image
   + up to 4 offerImages. Game details come back as `attributes`: Select (field id e.g. raid-shadow-legends-level, value id
   level-05) and Numeric (raid-level-numeric, value, units). The public listing needs category=Account with gameId.
-  DECIDED (user 2026-12-02): TESTING PHASE: every Eldorado offer is PAUSED at once after creation (EldoradoClient.createPaused).
+  (2026-12-02 testing phase: every Eldorado offer was paused at once.) CHANGED BY USER 2026-12-03: Eldorado follows the same
+  "Create as draft / List immediately" choice as GameBoost: draft = created then PAUSED (EldoradoClient.create(body, pause));
+  List immediately = left on sale (result.listed). /auto has a yellow "Eldorado:" box with List now (resume) / Pause for
+  created Eldorado offers (confirmation; POST /api/eldorado/pause {offerId, action}).
   /eldorado: Pause button for our Active offers (confirm) + one "test offer" form (create -> pause -> read back) to learn
   whether outside image links / reused Eldorado file names / which attribute shape are accepted.
   Test 2026-12-02: create without details -> 400 "Required attribute 'Energy' is not set." (details are required per game).
@@ -115,6 +118,11 @@ offers are offered for bulk deletion after confirmation. Reliability over speed:
   the left, a yellow Eldorado panel and a blue GameBoost panel on the right.
   USER 2026-12-03: "29 HYPERS" = Hypercharge -> DETAIL_SYNONYMS in library.ts (hypercharge: hyper(s); trophies: cups;
   brawlers: fighters; heirloom: relic(s); legendary skins: legendaries), used for text and FunPay labels; add words there.
+  USER 2026-12-03: screenshots only on imgur AND Eldorado's image check accepts them -> GameBoost gets the game's DEFAULT image
+  (DEFAULT_IMG), marked ("default on GB" badge, warn flag, sheet NOTE "default image (real screenshots only on imgur, used on
+  Eldorado)"); Eldorado still uploads the real imgur screenshots (rows.ts defaultForImgurPatch / imgurAcceptedByEldorado;
+  prepare returns `gameDefaultImage` for imgur rows without applying it). No default image set -> asked once per game.
+  5-IMAGE LIMIT: proposed (not built, waiting for the user): collage images made with sharp and uploaded to Eldorado.
 - If FunPay blocks the server: never loop faster or rotate addresses. Plan A slower + backoff + cache; Plan B capture HTML in the employee's
   browser and send it to the app; Plan C paid fetching service (ask before spending money).
 

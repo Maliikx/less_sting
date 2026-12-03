@@ -84,7 +84,7 @@ export function toPublishItem(row: ReviewRow & { key?: string }): PublishItem {
     sourcePrice: row.sourcePrice,
     accountData: row.accountData,
     defaulted: row.defaulted.map(d => d.key),
-    notes: [...(row.albumImages ? ["album images"] : []), ...(row.defaultImage ? ["default image"] : [])],
+    notes: [...(row.albumImages ? ["album images"] : []), ...(row.defaultForImgur ? ["default image (real screenshots only on imgur, used on Eldorado)"] : row.defaultImage ? ["default image"] : [])],
     game: row.game,
   }
 }

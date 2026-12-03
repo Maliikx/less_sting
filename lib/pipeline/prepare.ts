@@ -70,6 +70,10 @@ export type PreparedOffer = {
   imgurImages?: boolean
   /** The imgur screenshots themselves (page + linked albums): not used on GameBoost, uploaded to Eldorado. */
   imgurUrls?: string[]
+  /** The game's default image, NOT applied: offered for GameBoost once Eldorado accepts the imgur screenshots (user 2026-12-03). */
+  gameDefaultImage?: string
+  /** GameBoost gets the default image because the real screenshots are only on imgur (they go to Eldorado). */
+  defaultForImgur?: boolean
   sourcePrice?: number
   priceText?: string
   /** Final GameBoost price (after rounding). */
@@ -276,6 +280,7 @@ export async function prepareOffer(input: PrepareInput, deps: PrepareDeps): Prom
   base.imgurUrls = [...new Set([...src.images.filter(u => /(^|\.)imgur\.com/i.test(safeHost(u))), ...(src.imgurImages || [])])].slice(0, MAX_IMAGES)
   base.imgurImages =
     !base.images.length && (src.images.some(u => /(^|\.)imgur\.com/i.test(safeHost(u))) || !!src.albums?.some(a => a.kind === "imgur" && a.unusable > 0))
+  if (!base.images.length && base.game && base.imgurImages) base.gameDefaultImage = deps.defaultImageFor?.(base.game.id) || undefined
   if (!base.images.length && base.game && !base.imgurImages) {
     const url = deps.defaultImageFor?.(base.game.id)
     if (url) {

@@ -55,13 +55,13 @@ function fakeDeps(over: Partial<EldoradoDeps> = {}) {
     saveGame: async (c, g, by) => void (saved.set(c, g), log.push(`save ${c}=${g.gameId} ${by}`)),
     findByTitle: async () => null,
     uploadImage: async url => (log.push(`upload ${url}`), { image: { smallImage: `${url}-s`, largeImage: `${url}-l`, originalSizeImage: `${url}-o` } }),
-    createPaused: async b => ((body = b), log.push("create+pause"), { status: 201, messages: [], id: "uuid-1", paused: true }),
+    create: async (b, pause) => ((body = b), log.push(pause ? "create+pause" : "create"), { status: 201, messages: [], id: "uuid-1", paused: pause ? true : undefined }),
     log: async (_i, r) => void log.push(`log ${r.status}`),
     ...over,
   }
   return { deps, log, saved, body: () => body }
 }
-const SETTINGS = { listNow: true, deliveryDuration: 4, deliveryUnit: "hours" as const }
+const SETTINGS = { listNow: false, deliveryDuration: 4, deliveryUnit: "hours" as const }
 
 test("eldorado publish: link+price+seller is enough: game matched + remembered, 5 images uploaded, details filled, created PAUSED, logged", async () => {
   const f = fakeDeps()
@@ -100,15 +100,15 @@ test("eldorado publish: unknown game asks once; duplicate title not created; ref
   assert.match(noImg[0].error!, /403/)
   assert.ok(!f.log.includes("create+pause"))
 
-  f = fakeDeps({ createPaused: async () => ({ status: 400, messages: ["Required attribute 'Energy' is not set."] }) })
+  f = fakeDeps({ create: async () => ({ status: 400, messages: ["Required attribute 'Energy' is not set."] }) })
   assert.match((await publishToEldorado([ITEM], SETTINGS, f.deps))[0].error!, /Energy/)
 
-  f = fakeDeps({ createPaused: async () => ({ status: 201, messages: [], id: "u2", paused: false, pauseError: "HTTP 500" }) })
+  f = fakeDeps({ create: async () => ({ status: 201, messages: [], id: "u2", paused: false, pauseError: "HTTP 500" }) })
   const live = (await publishToEldorado([ITEM], SETTINGS, f.deps))[0]
   assert.equal(live.status, "created")
   assert.equal(live.paused, false)
   assert.ok(live.warnings!.some(w => /NOT paused/.test(w)))
-  assert.equal(logRow(ITEM, live, "now")[7], "ACTIVE")
+  assert.equal(logRow(ITEM, live, "now")[7], "ACTIVE (pause failed)")
 })
 
 test("eldorado upload answer: the stored image is found in any wrapper", () => {
@@ -283,4 +283,47 @@ test("user 2026-12-03: '29 HYPERS' = Hypercharge, '15685 CUPS' = Trophies (synon
   assert.equal(textCount("Trophies", t), 15685)
   const brawl = [{ type: "Numeric", id: "brawl-stars-hypercharge-numeric", name: "Hypercharge", isRequired: true, minValue: 0, maxValue: 110 }] as AttrSpec[]
   assert.deepEqual(fillAttributes(brawl, { Trophies: "15685" }, t).attributes, [{ id: "brawl-stars-hypercharge-numeric", type: "Numeric", value: 29 }])
+})
+
+test("user 2026-12-03: 'List immediately' lists on Eldorado too (no pause); 'Create as draft' = paused", async () => {
+  const { eldoradoLane } = await import("../lib/auto/lanes")
+  let f = fakeDeps()
+  const [listed] = await publishToEldorado([ITEM], { ...SETTINGS, listNow: true }, f.deps)
+  assert.equal(listed.status, "created")
+  assert.equal(listed.listed, true)
+  assert.equal(listed.paused, false)
+  assert.ok(f.log.includes("create") && !f.log.includes("create+pause"))
+  assert.ok(!listed.warnings!.some(w => /NOT paused/.test(w)))
+  assert.equal(logRow(ITEM, listed, "now")[7], "listed")
+  assert.equal(eldoradoLane({ key: "r1", status: "ready", flags: [], images: ["x"], eldorado: listed } as unknown as ResultRow).label, "listed")
+  f = fakeDeps()
+  const [draft] = await publishToEldorado([ITEM], SETTINGS, f.deps)
+  assert.ok(draft.paused && !draft.listed && f.log.includes("create+pause"))
+})
+
+test("user 2026-12-03: imgur-only + Eldorado accepts the screenshots -> GameBoost gets the game's default image (marked); Eldorado keeps imgur", async () => {
+  const { defaultForImgurPatch, imgurAcceptedByEldorado, eldoradoImages, canPublishRow } = await import("../lib/auto/rows")
+  const { revalidate, toPublishItem, eldoradoItemOf } = await import("../lib/auto/review")
+  const { gameboostLane } = await import("../lib/auto/lanes")
+  const imgur = ["https://i.imgur.com/aaaaaaa.png", "https://i.imgur.com/bbbbbbb.png"]
+  const prep = (ok: boolean) => ({ ref: "k", status: "ok", game: { gameId: "33", name: "Apex Legends" }, specs: [], attributes: [], defaulted: [], found: [], images: imgur.map(url => ({ url, ok, problem: ok ? undefined : "download refused (HTTP 429)" })) })
+  const row = {
+    key: "k", link: "https://funpay.com/en/lots/offer?id=83609189", seller: "M", title: "Apex acc", description: "d", priceInput: "100", status: "needs_review",
+    game: { id: 5, slug: "apex", name: "Apex Legends" }, images: [], imgurUrls: imgur, imgurImages: true, gameDefaultImage: "https://cdn.example.com/apex.png",
+    flags: [{ level: "error", code: "imgur_images", message: "imgur" }], defaulted: [], removed: [], original: {}, accountData: {}, eldoradoPrep: prep(true),
+  } as unknown as ResultRow
+  assert.equal(imgurAcceptedByEldorado(row), true)
+  const patch = defaultForImgurPatch(row)!
+  assert.deepEqual(patch.images, ["https://cdn.example.com/apex.png"])
+  const after = { ...(revalidate({ ...row, ...patch } as any) as ResultRow), key: "k" }
+  assert.equal(after.status, "ready", "the imgur flag no longer blocks GameBoost")
+  assert.equal(canPublishRow(after), true)
+  assert.match(gameboostLane(after).note!, /default image/)
+  assert.deepEqual(eldoradoImages(after), imgur, "Eldorado still gets the real screenshots")
+  assert.deepEqual(eldoradoItemOf(after).images, imgur)
+  assert.match(toPublishItem(after).notes!.join(" "), /default image \(real screenshots only on imgur/)
+  // not when Eldorado refused the imgur downloads, nor without a default image for the game
+  assert.equal(defaultForImgurPatch({ ...row, eldoradoPrep: prep(false) } as unknown as ResultRow), null)
+  assert.equal(defaultForImgurPatch({ ...row, gameDefaultImage: undefined } as ResultRow), null)
+  assert.ok(defaultForImgurPatch({ ...row, gameDefaultImage: undefined } as ResultRow, "https://cdn.example.com/x.png"), "a default image saved on the page is used")
 })

@@ -151,8 +151,8 @@ export function eldoradoServerDeps(): EldoradoDeps {
       const image = uploadedImage(json)
       return image ? { image } : { error: `Eldorado image upload answered without an image: ${text.slice(0, 200)}` }
     },
-    async createPaused(body) {
-      const r = await client.createPaused(body)
+    async create(body, pause) {
+      const r = await client.create(body, pause)
       return { status: r.created.status, messages: r.created.messages, id: r.id, paused: r.paused?.ok, pauseError: r.paused && !r.paused.ok ? `HTTP ${r.paused.status} ${r.paused.messages.join("; ")}` : undefined }
     },
     async log(item, r) {
@@ -176,7 +176,7 @@ export function searchQueries(title: string): string[] {
 
 export function logRow(item: EldoradoItem, r: EldoradoResult, now: string): string[] {
   const note = ["auto", r.status === "duplicate" ? "already on Eldorado" : "", r.defaulted?.length ? `defaulted: ${r.defaulted.join(", ")}` : "", ...(r.warnings || [])].filter(Boolean).join(" · ")
-  return [item.link, item.priceInput, item.seller, item.title, note, now, r.offerId || "", r.status === "created" ? (r.paused ? "paused" : "ACTIVE") : r.status, r.game?.name || ""]
+  return [item.link, item.priceInput, item.seller, item.title, note, now, r.offerId || "", r.status === "created" ? (r.listed ? "listed" : r.paused ? "paused" : "ACTIVE (pause failed)") : r.status, r.game?.name || ""]
 }
 
 async function appendEldoradoLog(rows: string[][]) {
