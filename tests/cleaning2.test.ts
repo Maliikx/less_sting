@@ -82,8 +82,8 @@ test("cleaning: Russian policy phrases and 'issued automatically' wording", () =
 })
 
 test("cleaning: no big losses on the real offers (account facts kept)", () => {
-  // 82035328 is almost all shop marketing: checked on its own below
-  for (const f of readdirSync(DIR).filter(f => !f.startsWith("dead") && !f.includes(".ru.") && !f.startsWith("82035328"))) {
+  // 82035328 and 69567283 are almost all shop marketing / how-to-buy rules: checked on their own below
+  for (const f of readdirSync(DIR).filter(f => !f.startsWith("dead") && !f.includes(".ru.") && !f.startsWith("82035328") && !f.startsWith("69567283"))) {
     const o = real(f.replace(".html", ""))
     const c = cleanText(o.description || "", "description", undefined, { names: o.sellerName ? [o.sellerName] : [] })
     const kept = c.text.length / Math.max(1, (o.description || "").length)
@@ -269,4 +269,23 @@ test("AI prompt: keep game details word for word, never rewrite or summarize", (
   // examples from many games, not one game's vocabulary
   for (const w of ["characters", "agents", "operators", "legends", "skins", "weapons", "vehicles", "in-game currency"]) assert.ok(SYSTEM_PROMPT.includes(w), w)
   assert.ok(!SYSTEM_PROMPT.includes("rewrite it as a short factual sentence"), "the old paraphrasing instruction is gone")
+})
+
+test("live offer 69567283 (user 2026-12-03): 'How it works' and 'Safety Rules' sections and their leftovers are removed", async () => {
+  const { readFileSync } = await import("node:fs")
+  const { funpay } = await import("../lib/sources/funpay")
+  const { cleanText } = await import("../lib/cleaning/clean")
+  const html = readFileSync("tests/fixtures/real/69567283.html", "utf8")
+  const o = funpay.parse({ status: 200, html, finalUrl: new URL("https://funpay.com/en/lots/offer?id=69567283") })
+  const r = cleanText(o.description || "", "description", undefined, { names: [o.sellerName || ""] })
+  assert.match(r.text, /Cups: 15685/)
+  assert.match(r.text, /Fighters: 63/)
+  for (const gone of [/immediately receive/i, /Safety Rules/i, /cheats/i, /third parties/i, /blocked or frozen/i, /change your email password/i, /How it works/i])
+    assert.doesNotMatch(r.text, gone)
+  // without the headings the sentences are still caught, and an "If ..." part left by a cut refund clause goes too
+  const loose = cleanText(
+    "Level 50 account.\nYou pay for the item and immediately receive your email login and password.\nDon't share your data with third parties.\nIf your account is blocked or frozen, your funds will not be refunded.\nAll skins included.",
+    "description"
+  ).text
+  assert.equal(loose.replace(/\n+/g, "\n"), "Level 50 account.\nAll skins included.")
 })

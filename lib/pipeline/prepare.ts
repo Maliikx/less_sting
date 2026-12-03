@@ -58,6 +58,8 @@ export type PreparedOffer = {
   /** Source category ("PUBG Mobile Accounts") and its id: the key for remembering the game. */
   category?: string
   categoryId?: string
+  /** The source page's parameters (label -> value): used to fill Eldorado's game details at publish. */
+  params?: Record<string, string>
   /** GameBoost game this offer goes to (null = unknown, user must pick). */
   game?: { id: number; slug: string; name: string } | null
   /** True when the images come from a linked album instead of the offer page. */
@@ -66,6 +68,12 @@ export type PreparedOffer = {
   defaultImage?: boolean
   /** True when the offer's screenshots exist but only on imgur (GameBoost refuses imgur): flag `imgur_images`, not `no_images`. */
   imgurImages?: boolean
+  /** The imgur screenshots themselves (page + linked albums): not used on GameBoost, uploaded to Eldorado. */
+  imgurUrls?: string[]
+  /** The game's default image, NOT applied: offered for GameBoost once Eldorado accepts the imgur screenshots (user 2026-12-03). */
+  gameDefaultImage?: string
+  /** GameBoost gets the default image because the real screenshots are only on imgur (they go to Eldorado). */
+  defaultForImgur?: boolean
   sourcePrice?: number
   priceText?: string
   /** Final GameBoost price (after rounding). */
@@ -251,6 +259,7 @@ export async function prepareOffer(input: PrepareInput, deps: PrepareDeps): Prom
   base.original = { title: src.title, description: src.description }
   base.category = src.category
   base.categoryId = src.categoryId
+  base.params = src.params
   base.albumImages = !!src.imagesFrom
 
   let game = deps.game
@@ -268,8 +277,10 @@ export async function prepareOffer(input: PrepareInput, deps: PrepareDeps): Prom
   base.game = game?.gameId && game.gameSlug ? { id: game.gameId, slug: game.gameSlug, name: game.gameName || game.gameSlug } : deps.gameFor ? null : undefined
   base.images = src.images.filter(u => !/(^|\.)imgur\.com/i.test(safeHost(u))).slice(0, MAX_IMAGES)
   // Screenshots exist, but only on imgur: a different problem from "no images" (they can be re-uploaded), so no default image.
+  base.imgurUrls = [...new Set([...src.images.filter(u => /(^|\.)imgur\.com/i.test(safeHost(u))), ...(src.imgurImages || [])])].slice(0, MAX_IMAGES)
   base.imgurImages =
     !base.images.length && (src.images.some(u => /(^|\.)imgur\.com/i.test(safeHost(u))) || !!src.albums?.some(a => a.kind === "imgur" && a.unusable > 0))
+  if (!base.images.length && base.game && base.imgurImages) base.gameDefaultImage = deps.defaultImageFor?.(base.game.id) || undefined
   if (!base.images.length && base.game && !base.imgurImages) {
     const url = deps.defaultImageFor?.(base.game.id)
     if (url) {

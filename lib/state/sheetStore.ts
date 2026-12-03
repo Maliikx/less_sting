@@ -19,7 +19,8 @@ export const STATE_HEADERS = ["KEY", "VALUE", "UPDATED_AT", "EXPIRES_AT"]
 export interface SheetsApi {
   /** Tab names in the spreadsheet. */
   listTabs(): Promise<string[]>
-  addTab(name: string): Promise<void>
+  /** columns: grid width of the new tab (default 4). */
+  addTab(name: string, columns?: number): Promise<void>
   getValues(range: string): Promise<string[][]>
   /** Several ranges in one call. */
   batchUpdate(data: { range: string; values: (string | number)[][] }[]): Promise<void>

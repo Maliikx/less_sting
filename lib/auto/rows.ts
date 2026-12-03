@@ -3,6 +3,7 @@ import { isMultiplier } from "../offerRules"
 import { parseLine } from "./lines"
 import type { PreparedOffer } from "../pipeline/prepare"
 import type { PublishResult } from "../destinations/types"
+import type { EldoradoPrep, EldoradoResult } from "../destinations/eldorado/destination"
 
 /* ------------------------------------------------------------ input rows (the 3 fields) */
 
@@ -53,7 +54,45 @@ export function rowsFromPaste(text: string, defaultPrice = ""): InputRow[] {
 
 /* ------------------------------------------------------------ results table: selection + actions */
 
-export type ResultRow = PreparedOffer & { key: string; result?: PublishResult; deleted?: boolean; busy?: boolean; actionError?: string }
+export type ResultRow = PreparedOffer & { key: string; result?: PublishResult; deleted?: boolean; busy?: boolean; actionError?: string; eldorado?: EldoradoResult; eldoradoPrep?: EldoradoPrep }
+
+export type Sites = "gameboost" | "eldorado" | "both"
+/** Problems that only stop GameBoost: its game is not picked, or the screenshots are only on imgur (Eldorado gets them uploaded). */
+const GAMEBOOST_ONLY = new Set(["game_unknown", "imgur_images", "no_images"])
+/** Images for Eldorado: the offer's images, else its imgur screenshots (GameBoost refuses imgur; we upload the files to Eldorado). */
+export const eldoradoImages = (r: Pick<ResultRow, "images" | "imgurUrls" | "defaultForImgur">) =>
+  r.defaultForImgur && r.imgurUrls?.length ? r.imgurUrls : r.images.length ? r.images : r.imgurUrls || []
+
+/** The offer's screenshots are only on imgur and Eldorado's image check accepted at least one of them. */
+export const imgurAcceptedByEldorado = (r: ResultRow) =>
+  !!r.imgurUrls?.length && r.eldoradoPrep?.status === "ok" && !!r.eldoradoPrep.images?.some(c => c.ok && r.imgurUrls!.includes(c.url))
+
+/**
+ * User 2026-12-03: screenshots only on imgur + Eldorado accepts them -> GameBoost gets the game's DEFAULT image (marked),
+ * Eldorado keeps the real screenshots. Returns the patch, or null when it does not apply / no default image is set yet.
+ */
+export function defaultForImgurPatch(r: ResultRow, defaultUrl?: string): Partial<ResultRow> | null {
+  const url = defaultUrl || r.gameDefaultImage
+  if (!url || r.result || !r.game || r.defaultForImgur || (r.images.length && !r.defaultImage) || !imgurAcceptedByEldorado(r)) return null
+  const flags = [
+    ...r.flags.filter(f => f.code !== "default_image" && f.code !== "imgur_images"),
+    { level: "warn" as const, code: "default_image", message: `Screenshots only on imgur: they go to Eldorado; GameBoost gets the default image for ${r.game.name}` },
+  ]
+  return { images: [url], defaultImage: true, defaultForImgur: true, flags }
+}
+/** Error flags that also stop Eldorado. */
+export const eldoradoBlockers = (r: ResultRow) => r.flags.filter(f => f.level === "error" && !GAMEBOOST_ONLY.has(f.code))
+/** Ready for Eldorado (own rules, independent of GameBoost), prepared (game + details), and not on Eldorado yet. */
+export const canEldoradoRow = (r: ResultRow) =>
+  (r.status === "ready" || r.status === "needs_review") && !r.deleted && !eldoradoBlockers(r).length && eldoradoImages(r).length > 0 &&
+  r.eldoradoPrep?.status === "ok" && (!r.eldorado || r.eldorado.status === "failed" || r.eldorado.status === "needs_game")
+/** Rows the Publish button sends, per site. */
+export function publishTargets(rows: ResultRow[], selected: Set<string>, sites: Sites) {
+  const sel = rows.filter(r => selected.has(r.key) && !r.busy)
+  const gameboost = sites === "eldorado" ? [] : sel.filter(canPublishRow)
+  const eldorado = sites === "gameboost" ? [] : sel.filter(canEldoradoRow)
+  return { gameboost, eldorado, count: new Set([...gameboost, ...eldorado].map(r => r.key)).size }
+}
 
 const created = (r: ResultRow) => r.result?.status === "created" && !!r.result.offerId && !r.deleted
 export const isDraft = (r: ResultRow) => created(r) && r.result!.offerStatus === "draft"
@@ -81,10 +120,14 @@ export function parseFieldInput(text: string, previous: unknown): unknown {
   return t
 }
 /** Rows that can be ticked at all: something can still be done with them. */
-export const isSelectable = (r: ResultRow) => canPublishRow(r) || created(r)
+/** Created on Eldorado: a draft (paused) can be listed, a listed (or not-paused) one can be paused. */
+export const eldoradoDraft = (r: ResultRow) => r.eldorado?.status === "created" && !!r.eldorado.offerId && !!r.eldorado.paused
+export const eldoradoOnSale = (r: ResultRow) => r.eldorado?.status === "created" && !!r.eldorado.offerId && !r.eldorado.paused
+export const isSelectable = (r: ResultRow) => canPublishRow(r) || created(r) || canEldoradoRow(r) || eldoradoDraft(r) || eldoradoOnSale(r)
 
-export function selectReady(rows: ResultRow[]) {
-  return new Set(rows.filter(canPublishRow).map(r => r.key))
+export function selectReady(rows: ResultRow[], sites: Sites = "gameboost") {
+  const ok = (r: ResultRow) => (sites !== "eldorado" && canPublishRow(r)) || (sites !== "gameboost" && canEldoradoRow(r))
+  return new Set(rows.filter(ok).map(r => r.key))
 }
 export function selectCreated(rows: ResultRow[]) {
   return new Set(rows.filter(created).map(r => r.key))
@@ -101,6 +144,8 @@ export function actionTargets(rows: ResultRow[], selected: Set<string>) {
     listNow: sel.filter(isDraft),
     unlist: sel.filter(isListed),
     remove: sel.filter(created),
+    eldoradoList: sel.filter(eldoradoDraft),
+    eldoradoPause: sel.filter(eldoradoOnSale),
   }
 }
 
