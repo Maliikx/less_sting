@@ -239,6 +239,11 @@ duplicate-title check), signed session cookie, `proxy.ts` auth for all `/api` ro
 - FunPay params -> GameBoost fields without AI (`fieldsFromParams`): labels match by subject words ("Email linking" ~
   email_not_linked), negative field names flip yes/no ("Email linked" -> email_not_linked = No), "Any platform" -> all options of a
   multi-choice field or an any/all/cross option; never a guess when two labels match. Checked on real offer 69446008 (Genshin).
+- Option VALUES with other names (user 2026-12-13): prepare.ts VALUE_SYNONYMS + optionForValue. Genshin "Main character":
+  FunPay "Iter" (Итэр; checked on FunPay's Genshin filter: Iter / Lumine) = GameBoost "Aether (male)", "Lumine" = "Lumine
+  (female)"; an option also matches when its words START with the value ("Lumine" -> "Lumine(female)"), only if unique.
+  Eldorado's Genshin (game 39) has NO main-character detail (checked live), so nothing to map there; Eldorado synonym
+  "adventure rank" ~ "AR" added (FunPay param "AR").
 
 ## AI capacity (2026-11-19 estimate; limits change, check the Groq console)
 - Groq RETIRED llama-3.3-70b-versatile and llama-3.1-8b-instant on 2026-08-16 (live error 2026-11-21: "model does not exist").

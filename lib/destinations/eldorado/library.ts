@@ -96,6 +96,7 @@ export const DETAIL_SYNONYMS: Record<string, string[]> = {
   brawlers: ["fighters"],
   "legendary skins": ["legendaries"],
   heirloom: ["heirlooms", "relic", "relics"],
+  "adventure rank": ["ar"],
 }
 
 /** The detail's base name and its synonyms, normalised. */

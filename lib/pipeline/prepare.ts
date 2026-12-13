@@ -135,6 +135,29 @@ const UNKNOWN_OPT = /^(?:unknown|other|none|n\/a|-)$/i
  * Fill fields from FunPay's own label/value pairs ("Rank: Gold", "Email linking: Email linked", "Platform: Any platform").
  * Rules only, no AI; anything unclear is left empty (then AI, then lowest value + flag).
  */
+/**
+ * FunPay values that mean another option name on the marketplace (user 2026-12-03, Genshin "Main character": FunPay
+ * "Iter" (Итэр) = GameBoost "Aether (male)", "Lumine" = "Lumine (female)"). Keys and values lower case; add more here.
+ */
+export const VALUE_SYNONYMS: Record<string, string> = {
+  iter: "aether", "итэр": "aether", "итер": "aether", "люмин": "lumine",
+}
+
+/**
+ * The ONE option this value names: same text, or the option's words start with the value's words
+ * ("Lumine" -> "Lumine (female)"), after VALUE_SYNONYMS ("Iter" -> "Aether (male)"). Never a guess between two.
+ */
+export function optionForValue(raw: string, opts: string[]): string | undefined {
+  // punctuation counts as a space here, so "Aether(male)" and "Aether (male)" both start with the word "aether"
+  const words = (x: string) => String(x).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()
+  const v = words(VALUE_SYNONYMS[nrm(raw)] ?? raw)
+  if (!v) return undefined
+  const exact = opts.filter(o => words(o) === v)
+  if (exact.length === 1) return exact[0]
+  const starts = opts.filter(o => words(o).startsWith(`${v} `))
+  return starts.length === 1 ? starts[0] : undefined
+}
+
 export function fieldsFromParams(specs: FieldSpec[], params: Record<string, string>): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const s of specs) {
@@ -154,7 +177,7 @@ export function fieldsFromParams(specs: FieldSpec[], params: Record<string, stri
       const yesNo = opts.filter(o => /^(?:yes|true|no|false|да|нет)$/i.test(o.trim()))
       let hit: string | undefined
       if (yesNo.length && answer !== null) hit = yesNo.find(o => /^(?:yes|true|да)$/i.test(o.trim()) === answer)
-      if (!hit) hit = opts.find(o => nrm(o) === nrm(raw)) ?? opts.find(o => !UNKNOWN_OPT.test(o) && nrm(raw).includes(nrm(o)))
+      if (!hit) hit = optionForValue(raw, opts) ?? opts.find(o => !UNKNOWN_OPT.test(o) && nrm(raw).includes(nrm(o)))
       if (!hit && pol !== 0 && !yesNo.length) hit = opts.find(o => !UNKNOWN_OPT.test(o) && polarity(o) === pol)
       if (!hit && ANY.test(` ${nrm(raw)} `)) {
         const real = opts.filter(o => !UNKNOWN_OPT.test(o))

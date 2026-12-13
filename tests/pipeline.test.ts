@@ -231,3 +231,15 @@ test("AI chain config: needs a key, skips unknown providers", () => {
   const chain = loadChain({ AI_PROVIDERS: "groq:llama-3.3-70b-versatile,gemini:g,ollama:qwen2.5:7b,bogus:x", GROQ_API_KEY: "k" })
   assert.deepEqual(chain.map(c => `${c.provider}:${c.model}`), ["groq:llama-3.3-70b-versatile", "ollama:qwen2.5:7b"])
 })
+
+test("user 2026-12-03: Genshin main character: FunPay 'Iter' = GameBoost 'Aether (male)', 'Lumine' = 'Lumine (female)'", async () => {
+  const { fieldsFromParams, optionForValue } = await import("../lib/pipeline/prepare")
+  const spec = [{ key: "main_character", type: "string", options: ["Aether (male)", "Lumine (female)"] }] as any
+  assert.deepEqual(fieldsFromParams(spec, { "Main character": "Iter" }), { main_character: "Aether (male)" })
+  assert.deepEqual(fieldsFromParams(spec, { "Main character": "Lumine" }), { main_character: "Lumine (female)" })
+  assert.deepEqual(fieldsFromParams(spec, { "Main character": "Итэр" }), { main_character: "Aether (male)" })
+  assert.equal(optionForValue("Aether", ["Aether", "Lumine"]), "Aether", "plain names still match")
+  assert.equal(optionForValue("Iter", ["Aether(male)", "Lumine(female)"]), "Aether(male)", "written without a space too")
+  assert.equal(optionForValue("Lumine", ["Aether(male)", "Lumine(female)"]), "Lumine(female)")
+  assert.equal(optionForValue("Gold", ["Gold I", "Gold II"]), undefined, "two options start the same: no guess")
+})
