@@ -95,6 +95,19 @@ const FAQ_HEADING = /^[^\p{L}\p{N}]*(?:faq|f\.a\.q\.?|q\s*&\s*a|frequently asked
 /** A question/answer line: "Q:", "A:", "Question:", "Вопрос:", "❓ ...". */
 const QA_LINE = /^[^\p{L}\p{N}]*(?:q|a|question|answer|вопрос|ответ)\s*[:.)-]\s|^\s*[❓❔]/iu
 
+/**
+ * A heading that starts the seller's how-to-buy / rules section ("🔐 How it works:", "⚠️ Safety Rules:", "Purchase process").
+ * The heading and the list under it (numbered / bulleted / emoji lines, blank lines in between) are dropped; it ends at a
+ * plain sentence, a "Label: value" line (game details) or another heading.
+ */
+const POLICY_HEADING = /^[^\p{L}\p{N}]*(?:how (?:it|does it|this|to buy|to purchase|to order)(?: works?)?|purchase process|buying process|order process|after (?:the )?purchase|safety rules?|rules(?: of purchase)?|terms(?: of sale)?|important(?: information)?|please read(?: before buying)?|instructions?|guarantee|warranty|delivery(?: process| info)?|как (?:это работает|купить|происходит покупка)|правила(?: безопасности| покупки)?|инструкци\p{L}*|гаранти\p{L}*|важно)[^\p{L}\p{N}]*$/iu
+/** A line of such a list: starts with a number, bullet or emoji ("1️⃣", "•", "🚫", "2."). */
+const LIST_LINE = /^\s*(?:[^\p{L}\p{N}\s]|\d+\s*[.)️⃣])/u
+/** "🏆 Cups: 15685": a game detail, never part of a policy section. */
+const DETAIL_LINE = /^[^\p{L}\p{N}]*\p{L}[\p{L}\s]{0,30}:\s*[\p{N}\p{L}]/u
+/** What is left of a sentence after a refund/guarantee clause was cut: "If your account is blocked or frozen". */
+const CONDITIONAL_LEFTOVER = /^[^\p{L}\p{N}]*(?:if|after|when|once|in case|unless|если|после|когда|в случае)\b[^,;:]*$/iu
+
 const escapeName = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 export function cleanText(input: string, kind: "title" | "description", custom?: CompiledTerms, opts: CleanOptions = {}): CleanResult {
@@ -131,6 +144,11 @@ export function cleanText(input: string, kind: "title" | "description", custom?:
         out.push(clause + sep)
       }
       const joined = out.join("")
+      // a cut left only the "If ..." / "After ..." part: it means nothing on its own
+      if (kind === "description" && out.length < parts.length / 2 && CONDITIONAL_LEFTOVER.test(joined.trim().replace(/[.,;:!?]+$/, ""))) {
+        removed.push({ text: joined.trim(), reason: "policy leftover" })
+        continue
+      }
       if (joined.trim()) keptSentences.push(joined)
     }
     return keptSentences.join(" ")
@@ -141,8 +159,15 @@ export function cleanText(input: string, kind: "title" | "description", custom?:
   else {
     // FAQ blocks and Q/A lines are the seller's sales talk, not facts about the account: drop them whole.
     let inFaq = false
+    let inPolicy = false
     const lines: string[] = []
     for (const l of src.split("\n")) {
+      if (POLICY_HEADING.test(l.trim().replace(/:$/, ""))) { inPolicy = true; removed.push({ text: l.trim(), reason: "seller policy section" }); continue }
+      if (inPolicy) {
+        if (!l.trim()) continue
+        if (LIST_LINE.test(l) && !DETAIL_LINE.test(l)) { removed.push({ text: l.trim(), reason: "seller policy section" }); continue }
+        inPolicy = false
+      }
       if (!l.trim()) { inFaq = false; lines.push(""); continue }
       if (FAQ_HEADING.test(l)) { inFaq = true; removed.push({ text: l.trim(), reason: "FAQ" }); continue }
       if (inFaq || QA_LINE.test(l)) { removed.push({ text: l.trim(), reason: "FAQ" }); continue }

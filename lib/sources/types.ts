@@ -38,6 +38,8 @@ export type SourceOffer = {
   imagesFrom?: string
   /** What happened with each linked album (see lib/sources/media.ts). */
   albums?: { link: string; kind: string; status: string; images: number; unusable: number; note?: string }[]
+  /** Direct imgur image links found in linked albums (GameBoost refuses imgur; Eldorado gets them uploaded). */
+  imgurImages?: string[]
   /** Price exactly as on the page, no currency conversion (project rule). */
   price?: number
   priceText?: string

@@ -68,6 +68,9 @@ export const SENTENCE_PATTERNS: { reason: string; re: RegExp }[] = [
           "(?:ask|write|message|contact)\\s+(?:me|us|the seller)\\s+before",
           "not responsible", "no claims?", "at your own risk", "after (?:the )?purchase[^.!?\\n]{0,30}(?:write|message|contact|confirm)",
           "(?:please\\s+)?(?:leave|write)\\s+(?:a\\s+)?(?:review|feedback)", "confirm (?:the )?(?:order|purchase)",
+          // delivery of the login data / instructions to the buyer (live offer 69567283)
+          "(?:immediately|instantly|automatically|right away)\\s+(?:receive|get)", "(?:you(?:'ll| will)?\\s+)?(?:receive|get)\\s+(?:your\\s+|the\\s+)?(?:e-?mail\\s+|account\\s+)?(?:login|password|credentials|account data|data)",
+          "(?:you\\s+)?pay for the (?:item|product|account|goods)", "(?:don'?t|do not|never)\\s+(?:use|share|give|transfer|change|sell|link)\\s+(?:cheats?|your|the|any|third|data|account|password)",
           "видеозапис\\p{L}*", "запиш\\p{L}*\\s+видео", "сним\\p{L}*\\s+видео", "возврат\\p{L}*\\s+(?:не|нет)", "без\\s+возврат\\p{L}*",
           "выда\\p{L}*\\s+автоматически", "перед\\s+покупк\\p{L}*", "подтверд\\p{L}*\\s+заказ",
         ].join("|") +

@@ -19,7 +19,7 @@ export async function ensureOwnTab(api: SheetsApi, tab: string, headers: string[
   const conflict = () => new TabConflictError(`The sheet already has a tab named "${tab}" that was not created by this app. It was left untouched. ${hint}`)
   const tabs = await api.listTabs()
   if (!tabs.includes(tab)) {
-    await api.addTab(tab)
+    await api.addTab(tab, headers.length)
     await api.batchUpdate([{ range: headRange, values: [headers] }])
     return
   }

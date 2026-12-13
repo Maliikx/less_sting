@@ -12,8 +12,8 @@ export function googleSheetsApi(spreadsheetId: string): SheetsApi {
       const r = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets.properties.title" })
       return (r.data.sheets || []).map(s => s.properties?.title || "").filter(Boolean)
     },
-    async addTab(title) {
-      await sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests: [{ addSheet: { properties: { title, gridProperties: { columnCount: 4 } } } }] } })
+    async addTab(title, columns = 4) {
+      await sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests: [{ addSheet: { properties: { title, gridProperties: { columnCount: Math.max(4, columns) } } } }] } })
     },
     async getValues(range) {
       const r = await sheets.spreadsheets.values.get({ spreadsheetId, range })

@@ -58,6 +58,8 @@ export type PreparedOffer = {
   /** Source category ("PUBG Mobile Accounts") and its id: the key for remembering the game. */
   category?: string
   categoryId?: string
+  /** The source page's parameters (label -> value): used to fill Eldorado's game details at publish. */
+  params?: Record<string, string>
   /** GameBoost game this offer goes to (null = unknown, user must pick). */
   game?: { id: number; slug: string; name: string } | null
   /** True when the images come from a linked album instead of the offer page. */
@@ -66,6 +68,12 @@ export type PreparedOffer = {
   defaultImage?: boolean
   /** True when the offer's screenshots exist but only on imgur (GameBoost refuses imgur): flag `imgur_images`, not `no_images`. */
   imgurImages?: boolean
+  /** The imgur screenshots themselves (page + linked albums): not used on GameBoost, uploaded to Eldorado. */
+  imgurUrls?: string[]
+  /** The game's default image, NOT applied: offered for GameBoost once Eldorado accepts the imgur screenshots (user 2026-12-03). */
+  gameDefaultImage?: string
+  /** GameBoost gets the default image because the real screenshots are only on imgur (they go to Eldorado). */
+  defaultForImgur?: boolean
   sourcePrice?: number
   priceText?: string
   /** Final GameBoost price (after rounding). */
@@ -127,6 +135,29 @@ const UNKNOWN_OPT = /^(?:unknown|other|none|n\/a|-)$/i
  * Fill fields from FunPay's own label/value pairs ("Rank: Gold", "Email linking: Email linked", "Platform: Any platform").
  * Rules only, no AI; anything unclear is left empty (then AI, then lowest value + flag).
  */
+/**
+ * FunPay values that mean another option name on the marketplace (user 2026-12-03, Genshin "Main character": FunPay
+ * "Iter" (Итэр) = GameBoost "Aether (male)", "Lumine" = "Lumine (female)"). Keys and values lower case; add more here.
+ */
+export const VALUE_SYNONYMS: Record<string, string> = {
+  iter: "aether", "итэр": "aether", "итер": "aether", "люмин": "lumine",
+}
+
+/**
+ * The ONE option this value names: same text, or the option's words start with the value's words
+ * ("Lumine" -> "Lumine (female)"), after VALUE_SYNONYMS ("Iter" -> "Aether (male)"). Never a guess between two.
+ */
+export function optionForValue(raw: string, opts: string[]): string | undefined {
+  // punctuation counts as a space here, so "Aether(male)" and "Aether (male)" both start with the word "aether"
+  const words = (x: string) => String(x).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()
+  const v = words(VALUE_SYNONYMS[nrm(raw)] ?? raw)
+  if (!v) return undefined
+  const exact = opts.filter(o => words(o) === v)
+  if (exact.length === 1) return exact[0]
+  const starts = opts.filter(o => words(o).startsWith(`${v} `))
+  return starts.length === 1 ? starts[0] : undefined
+}
+
 export function fieldsFromParams(specs: FieldSpec[], params: Record<string, string>): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const s of specs) {
@@ -146,7 +177,7 @@ export function fieldsFromParams(specs: FieldSpec[], params: Record<string, stri
       const yesNo = opts.filter(o => /^(?:yes|true|no|false|да|нет)$/i.test(o.trim()))
       let hit: string | undefined
       if (yesNo.length && answer !== null) hit = yesNo.find(o => /^(?:yes|true|да)$/i.test(o.trim()) === answer)
-      if (!hit) hit = opts.find(o => nrm(o) === nrm(raw)) ?? opts.find(o => !UNKNOWN_OPT.test(o) && nrm(raw).includes(nrm(o)))
+      if (!hit) hit = optionForValue(raw, opts) ?? opts.find(o => !UNKNOWN_OPT.test(o) && nrm(raw).includes(nrm(o)))
       if (!hit && pol !== 0 && !yesNo.length) hit = opts.find(o => !UNKNOWN_OPT.test(o) && polarity(o) === pol)
       if (!hit && ANY.test(` ${nrm(raw)} `)) {
         const real = opts.filter(o => !UNKNOWN_OPT.test(o))
@@ -251,6 +282,7 @@ export async function prepareOffer(input: PrepareInput, deps: PrepareDeps): Prom
   base.original = { title: src.title, description: src.description }
   base.category = src.category
   base.categoryId = src.categoryId
+  base.params = src.params
   base.albumImages = !!src.imagesFrom
 
   let game = deps.game
@@ -268,8 +300,10 @@ export async function prepareOffer(input: PrepareInput, deps: PrepareDeps): Prom
   base.game = game?.gameId && game.gameSlug ? { id: game.gameId, slug: game.gameSlug, name: game.gameName || game.gameSlug } : deps.gameFor ? null : undefined
   base.images = src.images.filter(u => !/(^|\.)imgur\.com/i.test(safeHost(u))).slice(0, MAX_IMAGES)
   // Screenshots exist, but only on imgur: a different problem from "no images" (they can be re-uploaded), so no default image.
+  base.imgurUrls = [...new Set([...src.images.filter(u => /(^|\.)imgur\.com/i.test(safeHost(u))), ...(src.imgurImages || [])])].slice(0, MAX_IMAGES)
   base.imgurImages =
     !base.images.length && (src.images.some(u => /(^|\.)imgur\.com/i.test(safeHost(u))) || !!src.albums?.some(a => a.kind === "imgur" && a.unusable > 0))
+  if (!base.images.length && base.game && base.imgurImages) base.gameDefaultImage = deps.defaultImageFor?.(base.game.id) || undefined
   if (!base.images.length && base.game && !base.imgurImages) {
     const url = deps.defaultImageFor?.(base.game.id)
     if (url) {

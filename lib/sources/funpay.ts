@@ -128,6 +128,11 @@ export function externalMediaLinks(text?: string): string[] {
   if (!text) return []
   const out: string[] = []
   for (const m of text.matchAll(/https?:\/\/[^\s<>"')]+/gi)) if (MEDIA_HOSTS.test(m[0]) && !out.includes(m[0])) out.push(m[0])
+  // written without https:// ("Screenshots: imgur.com/a/k5dmYEB", live offer 83609189): only known album hosts
+  for (const m of text.matchAll(/(?<![\w./:-])((?:www\.|i\.)?(?:imgur\.com|postimg\.cc|postimages\.org)\/[^\s<>"')]+)/gi)) {
+    const url = `https://${m[1]}`
+    if (!out.some(u => u.replace(/^https?:\/\//, "") === m[1])) out.push(url)
+  }
   return out
 }
 
