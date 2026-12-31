@@ -1,5 +1,5 @@
 import { canonicalIdOf } from "../sources/index"
-import { isMultiplier } from "../offerRules"
+import { isMultiplier, withDescriptionTag } from "../offerRules"
 import { parseLine } from "./lines"
 import type { PreparedOffer } from "../pipeline/prepare"
 import type { PublishResult } from "../destinations/types"
@@ -54,7 +54,35 @@ export function rowsFromPaste(text: string, defaultPrice = ""): InputRow[] {
 
 /* ------------------------------------------------------------ results table: selection + actions */
 
-export type ResultRow = PreparedOffer & { key: string; result?: PublishResult; deleted?: boolean; busy?: boolean; actionError?: string; eldorado?: EldoradoResult; eldoradoPrep?: EldoradoPrep }
+export type ResultRow = PreparedOffer & { key: string; result?: PublishResult; deleted?: boolean; busy?: boolean; actionError?: string; eldorado?: EldoradoResult; eldoradoPrep?: EldoradoPrep
+  /** Fields edited AFTER the offer was created on GameBoost, not sent yet (user 2026-12-17: drafts must stay editable). */
+  gbChanges?: GbField[] }
+
+export type GbField = "title" | "description" | "image_urls" | "price" | "account_data"
+/** Which GameBoost field a review edit touches. */
+export function gbFieldsOf(patch: Partial<ResultRow>): GbField[] {
+  const out: GbField[] = []
+  if ("title" in patch) out.push("title")
+  if ("description" in patch) out.push("description")
+  if ("images" in patch) out.push("image_urls")
+  if ("priceInput" in patch) out.push("price")
+  if ("accountData" in patch) out.push("account_data")
+  return out
+}
+/** Created on GameBoost (draft or listed) with edits not sent yet. */
+export const canUpdateGameBoost = (r: ResultRow) => created(r) && !!r.gbChanges?.length
+/** The PATCH body for those edits: description with the seller tag (as at creation), the final rounded price. */
+export function gameboostPatchOf(r: ResultRow): Record<string, unknown> {
+  const body: Record<string, unknown> = {}
+  for (const f of r.gbChanges || []) {
+    if (f === "title") body.title = r.title
+    if (f === "description") body.description = withDescriptionTag(r.description, r.seller, r.link)
+    if (f === "image_urls") body.image_urls = r.images
+    if (f === "price" && r.priceEur !== undefined) body.price = r.priceEur
+    if (f === "account_data") body.account_data = r.accountData
+  }
+  return body
+}
 
 export type Sites = "gameboost" | "eldorado" | "both"
 /** Problems that only stop GameBoost: its game is not picked, or the screenshots are only on imgur (Eldorado gets them uploaded). */
@@ -144,6 +172,7 @@ export function actionTargets(rows: ResultRow[], selected: Set<string>) {
     listNow: sel.filter(isDraft),
     unlist: sel.filter(isListed),
     remove: sel.filter(created),
+    gameboostUpdate: sel.filter(canUpdateGameBoost),
     eldoradoList: sel.filter(eldoradoDraft),
     eldoradoPause: sel.filter(eldoradoOnSale),
   }

@@ -155,3 +155,28 @@ test("AI state: a broken store never stops the AI call", async () => {
     console.warn = warn
   }
 })
+
+test("sheet store reads the tab once per 15 s (Google's ~60 reads/minute quota, live 2026-12-17); own writes stay visible", async () => {
+  const sheet = fakeSpreadsheet()
+  const reads = () => sheet.touched.filter(r => r.startsWith("'LS_STATE'!A2")).length
+  let t = 1_000_000
+  const store = new SheetStateStore(sheet.api, "LS_STATE", () => t)
+  await store.set("a", 1) // reads once, appends
+  const base = reads()
+  for (let i = 0; i < 20; i++) await store.get("a")
+  assert.equal(reads() - base, 1, "20 gets after a write = 1 read")
+  await store.set("a", 2) // update of an existing row: no new read needed afterwards
+  assert.equal((await store.get<number>("a"))?.value, 2)
+  const mid = reads()
+  await store.get("a")
+  assert.equal(reads(), mid, "still cached")
+  t += 16_000
+  assert.equal((await store.get<number>("a"))?.value, 2)
+  assert.equal(reads(), mid + 1, "re-read after 15 s")
+  // another instance's write shows up after the cache time
+  const other = new SheetStateStore(sheet.api, "LS_STATE", () => t)
+  await other.set("a", 3)
+  assert.equal((await store.get<number>("a"))?.value, 2)
+  t += 16_000
+  assert.equal((await store.get<number>("a"))?.value, 3)
+})

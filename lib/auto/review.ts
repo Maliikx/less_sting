@@ -2,6 +2,7 @@ import { findViolations } from "../cleaning/clean"
 import { listingProblems, resolvePrice } from "../offerRules"
 import type { Flag, PreparedOffer } from "../pipeline/prepare"
 import { IMGUR_MESSAGE } from "./messages"
+import { imagePageProblem } from "./imageLinks"
 import { roundPrice, roundingMessage } from "./pricing"
 import type { PublishItem } from "../destinations/types"
 import { eldoradoImages, type ResultRow } from "./rows"
@@ -28,6 +29,8 @@ export function revalidate(row: ReviewRow): ReviewRow {
   else {
     const p = listingProblems({ imageUrls: row.images })
     if (p.length) add("images", p.join("; "))
+    const pages = row.images.map(imagePageProblem).filter((x): x is string => !!x)
+    if (pages.length === row.images.length) add("images", `No real picture: ${pages[0]}`)
   }
   if (row.title.trim().length < 3) add("title", "Title is empty or too short")
   if (row.title.length > 255) add("title", "Title is over 255 characters")

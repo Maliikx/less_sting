@@ -15,6 +15,12 @@ Internal Next.js 16 (App Router, React 19, TypeScript, Tailwind, react-hook-form
   `AiClient` syncs cooldowns and daily token counts through it (checked live: two instances share a cooldown).
   The lot-id duplicate cache in /api/ai/prepare stays a 30 s per-instance read cache of the main sheet on purpose (sheet = truth).
 - Function time limits apply: long jobs (probe, dead-check scan) run in small chunks driven by the browser or by cron with a cursor.
+- GOOGLE SHEETS QUOTA (live 2026-12-17, preparing 50 offers: "Quota exceeded ... 'Read requests per minute per user'", ~60
+  reads/min per service account): every LS_STATE get/set used to re-read the whole tab. Now (1) SheetStateStore and
+  SheetDefaultImageStore keep a short per-instance read cache (15 s / 30 s; own writes stay visible; other instances' writes
+  show up after the cache time); (2) the googleapis sheets client has a retryConfig (lib/sheetsRetry.ts): a 429 is waited out
+  (5, 10, 20, 30 s) for any method (nothing was written), 5xx / no answer retried only for reads. Checked against a fake
+  server with the real googleapis client (tests/sheetsRetry.test.ts).
 
 ## Sheet layout (first tab, row 1 headers)
 A LINK, B PRICE (number or xN), C EMPLOYEE, D TITLE (duplicate check), E NOTE, F CREATED_AT (Cairo time),
@@ -201,6 +207,13 @@ duplicate-title check), signed session cookie, `proxy.ts` auth for all `/api` ro
   server from the delivery setting ("1 hour", "2 days"); max 500 chars (`lib/auto/credentials.ts`).
 - Screenshots only on imgur -> its own flag `imgur_images` (red "imgur" badge + notice), NOT `no_images`, and the game's default
   image is NOT used for them (real screenshots exist; the employee adds other image links).
+- USER 2026-12-17: offers already created on GameBoost (draft or listed) stay EDITABLE on /auto; edits are tracked per row
+  (rows.ts gbChanges / gbFieldsOf) and sent with "Update on GameBoost" (blue box; PATCH /api/gameboost/offers/:id with only the
+  changed fields, description with the seller tag, final rounded price; gameboostPatchOf). "List now" sends pending edits first.
+  Live case: Dota 2 offer 78914396 had a reddit POST link as its image -> GameBoost created it but refused to list ("At least one
+  gallery image is required"). lib/auto/imageLinks.ts imagePageProblem flags page links (reddit, imgur.com/a, postimg.cc,
+  youtube, steam...) in the review, at publish (server) and when saving a default image (also refused if the link answers
+  text/html).
 - Publishing 20 offers in one request hit Vercel's time limit (HTTP 504). POST /api/offers writes the sheet only AFTER all creates,
   so a timeout can leave offers on GameBoost with no sheet row. Fix: the page publishes 3 offers per request (maxDuration 300), and
   /api/auto/publish first looks each title up on GameBoost: if it already exists it is NOT created again and its missing sheet row

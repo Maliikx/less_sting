@@ -34,11 +34,18 @@ type Row = { rowNumber: number; key: string; entry: StateEntry }
 
 export class SheetStateStore implements StateStore {
   private ready: Promise<void> | null = null
+  /**
+   * Short read cache (per instance): every get/set used to read the whole tab, so preparing 50 offers made hundreds of reads
+   * and hit Google's ~60 reads/minute quota (live 2026-12-17). Within `cacheMs` the last read is reused; our own writes update
+   * it. Another instance's writes show up after at most `cacheMs` (fine for cooldowns, counters and game picks).
+   */
+  private cache: { at: number; rows: Promise<Row[]> } | null = null
 
   constructor(
     private api: SheetsApi,
     private tab = "LS_STATE",
-    private now: () => number = Date.now
+    private now: () => number = Date.now,
+    private cacheMs = 15_000
   ) {}
 
   private range = (a1: string) => `${quote(this.tab)}!${a1}`
@@ -54,7 +61,15 @@ export class SheetStateStore implements StateStore {
     return this.ready
   }
 
-  private async readRows(): Promise<Row[]> {
+  private readRows(): Promise<Row[]> {
+    if (this.cache && this.now() - this.cache.at < this.cacheMs) return this.cache.rows
+    const rows = this.fetchRows()
+    this.cache = { at: this.now(), rows }
+    rows.catch(() => (this.cache = null)) // a failed read is not cached
+    return rows
+  }
+
+  private async fetchRows(): Promise<Row[]> {
     await this.ensureTab()
     const values = await this.api.getValues(this.range("A2:D"))
     const rows: Row[] = []
@@ -119,5 +134,12 @@ export class SheetStateStore implements StateStore {
     }
     if (updates.length) await this.api.batchUpdate(updates)
     if (appends.length) await this.api.append(this.range("A:D"), appends)
+    if (appends.length) this.cache = null // new rows: their row numbers are only known after the next read
+    else if (this.cache) {
+      // keep our own updates visible without reading again
+      const written = new Map(entries.map(e => [e.key, { value: JSON.parse(JSON.stringify(e.value)), updatedAt: now, ...(e.ttlMs ? { expiresAt: now + e.ttlMs } : {}) }]))
+      const before = this.cache.rows
+      this.cache = { at: this.cache.at, rows: before.then(rows => rows.map(r => (written.has(r.key) && latest.get(r.key)?.rowNumber === r.rowNumber ? { ...r, entry: written.get(r.key)! } : r))) }
+    }
   }
 }

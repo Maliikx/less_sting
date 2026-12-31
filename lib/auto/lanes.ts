@@ -24,7 +24,9 @@ export function gameboostLane(r: ResultRow): Lane {
   const res = r.result
   if (res?.status === "created") {
     const listed = res.offerStatus === "listed"
-    return { label: listed ? "listed" : "draft", tone: "done", id: res.offerId ? `#${res.offerId}` : undefined, note: res.warning || (listed ? "On sale" : "Hidden draft"), game }
+    const id = res.offerId ? `#${res.offerId}` : undefined
+    if (r.gbChanges?.length) return { label: listed ? "listed" : "draft", tone: "check", id, note: `Edited (${r.gbChanges.join(", ")}): press "Update on GameBoost" to send the changes`, game }
+    return { label: listed ? "listed" : "draft", tone: res.warning ? "check" : "done", id, note: res.warning || (listed ? "On sale" : "Hidden draft"), game }
   }
   if (res?.status === "duplicate") return { label: "already there", tone: "muted", note: res.error || res.warning, game }
   if (res?.status === "failed") return { label: "failed", tone: "fail", note: res.error || "GameBoost refused it", game }

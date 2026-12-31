@@ -13,7 +13,7 @@ import { EMPLOYEES } from "@/lib/employees"
 import { eldoradoItemOf, revalidate, toPublishItem, type ReviewRow } from "@/lib/auto/review"
 import {
   actionTargets, badFieldsOf, canPublishRow, isSelectable, newRow, parseFieldInput, pruneSelection, rowProblem, rowsFromPaste, rowsToPrepare,
-  selectAll, selectCreated, selectReady, publishTargets, eldoradoImages, imgurAcceptedByEldorado, defaultForImgurPatch, type InputRow, type ResultRow, type Sites,
+  selectAll, selectCreated, selectReady, publishTargets, eldoradoImages, gbFieldsOf, gameboostPatchOf, imgurAcceptedByEldorado, defaultForImgurPatch, type InputRow, type ResultRow, type Sites,
 } from "@/lib/auto/rows"
 import { diffWords, titleChanged } from "@/lib/auto/diff"
 import { defaultImageProblem } from "@/lib/auto/defaultImages"
@@ -238,6 +238,8 @@ export default function AutoClient() {
               ...(revalidate({ ...r, ...patch } as ReviewRow) as ResultRow),
               key,
               result: r.result?.status === "failed" ? undefined : r.result,
+              // already on GameBoost: remember what changed, sent with "Update on GameBoost"
+              ...(r.result?.status === "created" ? { gbChanges: [...new Set([...(r.gbChanges || []), ...gbFieldsOf(patch)])] } : {}),
               // new image links: the Eldorado image check from Prepare no longer applies (details stay as reviewed)
               ...(patch.images && r.eldoradoPrep?.status === "ok" && !patch.eldoradoPrep ? { eldoradoPrep: { ...r.eldoradoPrep, images: undefined } } : {}),
             }
@@ -479,6 +481,18 @@ export default function AutoClient() {
     }
   }
 
+  /** Send the edits made to offers already on GameBoost (one PATCH per offer, only the changed fields), after a confirmation. */
+  async function updateOnGameBoost(list: ResultRow[]) {
+    if (!list.length) return
+    if (!window.confirm(`Send your edits for ${list.length} offer(s) to GameBoost? (only the changed fields; GameBoost allows 10 changes per offer per hour)`)) return
+    await runOnOffers(list, "Updating on GameBoost", async r => {
+      const data = await fetch(`/api/gameboost/offers/${r.result!.offerId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(gameboostPatchOf(r)) })
+      const j = await data.json().catch(() => ({}))
+      if (!data.ok) throw new Error(j.error || `HTTP ${data.status}`)
+      return { gbChanges: undefined, result: { ...r.result!, offerStatus: j.offer?.status || r.result!.offerStatus, warning: j.sheetWarning } }
+    })
+  }
+
   /** Eldorado: list (resume) or pause created offers, one call per offer, after a confirmation. */
   async function setEldoradoState(list: ResultRow[], action: "resume" | "pause") {
     if (!list.length) return
@@ -511,8 +525,16 @@ export default function AutoClient() {
 
   const setVisibility = (list: ResultRow[], action: "list" | "unlist") =>
     runOnOffers(list, action === "list" ? "Listing" : "Moving back to draft", async r => {
+      let patch: Partial<ResultRow> = {}
+      if (action === "list" && r.gbChanges?.length) {
+        // edits not sent yet (e.g. a fixed image): send them first, otherwise GameBoost lists the old version (or refuses)
+        const res = await fetch(`/api/gameboost/offers/${r.result!.offerId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(gameboostPatchOf(r)) })
+        const j = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(`Update before listing failed: ${j.error || `HTTP ${res.status}`}`)
+        patch = { gbChanges: undefined }
+      }
       const data = await postJson<{ offer?: { status?: string } }>(`/api/gameboost/offers/${r.result!.offerId}/visibility`, { action })
-      return { result: { ...r.result!, offerStatus: data.offer?.status || (action === "list" ? "listed" : "draft") } }
+      return { ...patch, result: { ...r.result!, offerStatus: data.offer?.status || (action === "list" ? "listed" : "draft"), warning: undefined } }
     })
 
   async function remove(list: ResultRow[]) {
@@ -748,6 +770,8 @@ export default function AutoClient() {
                 {selectCreated(rows).size > 0 && (
                   <span className="flex flex-wrap items-center gap-1 rounded border border-sky-600/70 px-1.5 py-1">
                     <span className="font-semibold text-sky-400">GameBoost:</span>
+                    <Button size="sm" onClick={() => updateOnGameBoost(targets.gameboostUpdate)} disabled={!!busy || !targets.gameboostUpdate.length} className="bg-sky-600 hover:bg-sky-500"
+                      title="Send the edits you made to offers already on GameBoost">Update on GameBoost ({targets.gameboostUpdate.length})</Button>
                     <Button size="sm" onClick={() => setVisibility(targets.listNow, "list")} disabled={!!busy || !targets.listNow.length} className="bg-emerald-600 hover:bg-emerald-500">List now ({targets.listNow.length})</Button>
                     <Button size="sm" variant="secondary" onClick={() => setVisibility(targets.unlist, "unlist")} disabled={!!busy || !targets.unlist.length}>Back to draft ({targets.unlist.length})</Button>
                     <Button size="sm" onClick={() => remove(targets.remove)} disabled={!!busy || !targets.remove.length} className="bg-red-700 hover:bg-red-600">Delete ({targets.remove.length})</Button>
@@ -837,7 +861,7 @@ export default function AutoClient() {
                           {isOpen && (
                             <tr className="border-b border-neutral-800 bg-neutral-950/60">
                               <td colSpan={4 + (showGb ? 1 : 0) + (wantsEldorado ? 1 : 0)} className="p-3">
-                                <Details row={r} onEdit={patch => edit(r.key, patch)} gameboost={showGb} eldorado={wantsEldorado} eldoradoDelivery={ELDORADO_ACCOUNT_DELIVERY.find(([c]) => c === settings.eldoradoDelivery)?.[1] || "1 day"} locked={r.result?.status === "created" || r.result?.status === "duplicate" || ["dead", "duplicate", "blocked", "error"].includes(r.status)} />
+                                <Details row={r} onEdit={patch => edit(r.key, patch)} gameboost={showGb} eldorado={wantsEldorado} eldoradoDelivery={ELDORADO_ACCOUNT_DELIVERY.find(([c]) => c === settings.eldoradoDelivery)?.[1] || "1 day"} locked={!!r.deleted || r.result?.status === "duplicate" || ["dead", "duplicate", "blocked", "error"].includes(r.status)} />
                               </td>
                             </tr>
                           )}
@@ -956,6 +980,12 @@ function Details({ row, onEdit, locked, gameboost, eldorado, eldoradoDelivery }:
         {gameboost && (
         <div className="space-y-2 rounded border border-sky-500/60 bg-sky-950/30 p-2">
         <p className="font-semibold text-sky-400">GameBoost {row.game && <span className="font-normal">· {row.game.name}</span>}</p>
+        {row.result?.status === "created" && (
+          <p className={row.gbChanges?.length ? "text-amber-300" : "text-neutral-400"}>
+            Already on GameBoost (#{row.result.offerId}). Your edits here are sent with <b>Update on GameBoost</b>
+            {row.gbChanges?.length ? ` (not sent yet: ${row.gbChanges.join(", ")})` : ""}. Eldorado offers are not changed by this.
+          </p>
+        )}
         {row.flags.length > 0 && (
           <div><p className="text-neutral-400">Checks from Prepare</p>
             <ul className="space-y-0.5">
