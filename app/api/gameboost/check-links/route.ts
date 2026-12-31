@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { listOffers, type AccountOffer } from "@/lib/gameboost"
 import { errorResponse } from "@/lib/apiHelpers"
-import { checkSource } from "@/lib/sourcePage"
+import { checkLink, checkLinks } from "@/lib/manage/linkCheck"
 import { COL, normalize, readRows, sheetErrorMessage } from "@/lib/sheets"
 
 export const runtime = "nodejs"
@@ -11,6 +11,7 @@ export const maxDuration = 60
 const LIVE = ["listed", "draft", "pending"]
 
 type Item = { row: number; gbId: number; title: string; link: string; employee: string }
+type CheckItem = { gbId: number; link: string; row?: number; title?: string }
 
 /**
  * Two steps, so 2000+ offers can be checked with a progress bar and no request runs too long:
@@ -22,11 +23,12 @@ type Item = { row: number; gbId: number; title: string; link: string; employee: 
  *    user confirms a delete/unlist (then the sheet row is updated for that offer).
  *    Returns the list of { row, gbId, title, link } to check.
  *
- * 2. POST { action: "check", items: [...] }   (up to 40 at a time)
- *    Opens each link and returns ok / not_found / error.
+ * 2. POST { action: "check", items: [{ gbId, link }] }   (up to 20 at a time)
+ *    Opens each link and returns ok / not_found / error (+ blocked count). /manage now loads the offers itself (with the
+ *    sheet link joined) and sends only this step for the offers the filters show.
  */
 export async function POST(req: Request) {
-  const body = (await req.json().catch(() => ({}))) as { action?: string; items?: Item[] }
+  const body = (await req.json().catch(() => ({}))) as { action?: string; items?: CheckItem[] }
   if (body.action === "check") return check(body.items || [])
   return prepare()
 }
@@ -127,21 +129,16 @@ async function prepare() {
   })
 }
 
-async function check(items: Item[]) {
-  const batch = items.slice(0, 40).filter(i => /^https?:\/\//i.test(i?.link || ""))
-  const results: (Item & { status: string; message?: string })[] = []
-  // Several at a time: fast, but gentle enough that the source site doesn't block us
-  const CONCURRENCY = 6
-  let n = 0
-  await Promise.all(
-    Array.from({ length: CONCURRENCY }, async () => {
-      while (n < batch.length) {
-        const it = batch[n++]
-        const r = await checkSource(it.link)
-        results.push({ ...it, status: r.status, message: r.message })
-      }
-    })
-  )
-  results.sort((a, b) => a.row - b.row)
-  return NextResponse.json({ results })
+/**
+ * Opens up to 20 links (4 at a time) with the fast check (lib/manage/linkCheck.ts): canonical FunPay page, dead only on
+ * 404 / "Offer not found" heading, open pages not downloaded, blocked / slow answers retried and never counted as dead.
+ * `blocked` tells the page to slow down before the next batch.
+ */
+async function check(items: CheckItem[]) {
+  const batch = items.slice(0, 20).filter(i => /^https?:\/\//i.test(i?.link || ""))
+  const results = await checkLinks(batch, 4, link => checkLink(link))
+  return NextResponse.json({
+    results: results.map(r => ({ ...r, message: r.message })),
+    blocked: results.filter(r => r.blocked).length,
+  })
 }

@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea"
 import NavBar from "../navBar"
 import ProgressToast, { ProgressToastStack } from "@/components/progressToast"
 import { listingProblems, parseImageUrls } from "@/lib/offerRules"
+import { bulkTargets, createdDay, filterOffers, type LinkMark, type ManagedOffer, type OfferFilters } from "@/lib/manage/offers"
 
 type Offer = {
   id: number
@@ -37,7 +38,6 @@ function txt(v: unknown): string {
   return JSON.stringify(v)
 }
 
-const STATUSES = ["", "listed", "draft", "pending", "processing", "sold", "refunded", "archived"]
 const EDITABLE = ["draft", "listed", "pending"]
 
 const statusColor: Record<string, string> = {
@@ -50,58 +50,90 @@ const statusColor: Record<string, string> = {
   archived: "bg-neutral-700",
 }
 
+const LOAD_STATUSES = ["listed", "draft", "pending", "processing", "sold", "refunded", "archived"]
+const PAGE_SIZE = 50
+type LinkMarkInfo = { status: LinkMark; message?: string; confirmed?: boolean }
+type PendingAction = "delete" | "draft" | "list"
+
 export default function ManageOffers() {
-  const [search, setSearch] = useState("")
-  const [status, setStatus] = useState("")
   const [offers, setOffers] = useState<Offer[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loaded, setLoaded] = useState<{ running: boolean; done: number; total: number | null; statuses: string[] } | null>(null)
+  const [filters, setFilters] = useState<OfferFilters>({ statuses: ["listed", "draft"], from: "", to: "", seller: "", text: "", link: "" })
+  const [page, setPage] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [paging, setPaging] = useState<{ next: string | null; prev: string | null; total: number | null; current: number | null; last: number | null }>({
-    next: null, prev: null, total: null, current: null, last: null,
-  })
   const [editing, setEditing] = useState<number | null>(null)
   const [busyId, setBusyId] = useState<number | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null)
   const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [syncing, setSyncing] = useState(false)
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [links, setLinks] = useState<Map<number, LinkMarkInfo>>(new Map())
+  const [bulk, setBulk] = useState<{ what: string; done: number; total: number; failed: string[] } | null>(null)
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
+  const [check, setCheck] = useState<{ running: boolean; phase: string; done: number; total: number } | null>(null)
+  const stop = useRef(false)
 
-  const load = useCallback(async (pageUrl?: string | null) => {
-    setLoading(true)
+  /** Load every offer of the chosen statuses (100 per call; GameBoost has no date filter, so dates are filtered here). */
+  const loadAll = useCallback(async (statuses: string[]) => {
+    stop.current = false
     setError(null)
+    setNotice(null)
+    const want = statuses.length ? statuses : LOAD_STATUSES
+    setLoaded({ running: true, done: 0, total: null, statuses: want })
+    const all: Offer[] = []
     try {
-      const q = new URLSearchParams()
-      if (search.trim()) q.set("search", search.trim())
-      if (status) q.set("status", status)
-      if (pageUrl) q.set("page", pageUrl)
-      const res = await fetch(`/api/gameboost/offers?${q}`)
-      if (res.status === 401) { window.location.href = "/login"; return }
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Could not load offers")
-      setOffers(data.offers || [])
-      setPaging({ next: data.next, prev: data.prev, total: data.total, current: data.currentPage, last: data.lastPage })
+      for (const st of want) {
+        let next: string | null = null
+        let first = true
+        let guard = 0
+        while ((first || next) && guard++ < 200 && !stop.current) {
+          const q = new URLSearchParams({ perPage: "100", status: st })
+          if (next) q.set("page", next)
+          const res = await fetch(`/api/gameboost/offers?${q}`)
+          if (res.status === 401) { window.location.href = "/login"; return }
+          const data = await res.json()
+          if (!res.ok) throw new Error(data.error || "Could not load offers")
+          all.push(...((data.offers || []) as Offer[]).filter(o => txt(o.status) === st))
+          next = data.next || null
+          first = false
+          setLoaded(l => ({ running: true, done: all.length, total: l?.total ?? null, statuses: want }))
+        }
+      }
+      const seen = new Set<number>()
+      const unique = all.filter(o => !seen.has(o.id) && !!seen.add(o.id))
+      setOffers(unique)
+      setSelected(new Set())
+      setPage(0)
+      setLoaded({ running: false, done: unique.length, total: unique.length, statuses: want })
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load offers")
-    } finally {
-      setLoading(false)
+      setOffers(all)
+      setLoaded({ running: false, done: all.length, total: null, statuses: want })
     }
-  }, [search, status])
+  }, [])
 
-  // Load on first open and whenever the status filter changes
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { load() }, [status])
+  useEffect(() => { loadAll(filters.statuses) }, [])
 
-  const replaceOffer = (o: Offer) =>
-    setOffers(prev => prev.map(x => (x.id === o.id ? { ...x, ...o, sheet: x.sheet } : x)))
+  const linkMarks = useMemo(() => new Map([...links].map(([id, l]) => [id, l.status] as [number, LinkMark])), [links])
+  const shown = useMemo(() => filterOffers(offers as unknown as ManagedOffer[], filters, linkMarks) as unknown as Offer[], [offers, filters, linkMarks])
+  const pages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE))
+  const pageItems = shown.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
+  const targets = bulkTargets(shown as unknown as ManagedOffer[], selected)
+  const sellers = useMemo(() => [...new Set(offers.map(o => o.sheet?.employee).filter((x): x is string => !!x))].sort(), [offers])
+  const deadShown = shown.filter(o => links.get(o.id)?.status === "not_found")
+  const setF = (patch: Partial<OfferFilters>) => { setFilters(f => ({ ...f, ...patch })); setPage(0); setPendingAction(null) }
+  // a status was picked that has not been loaded yet: offer to load it (filtering itself is instant on what is loaded)
+  const statusesChanged = !!loaded && !loaded.running && (filters.statuses.length ? filters.statuses : LOAD_STATUSES).some(st => !loaded.statuses.includes(st))
+
+  const replaceOffer = (o: Offer) => setOffers(prev => prev.map(x => (x.id === o.id ? { ...x, ...o, sheet: x.sheet } : x)))
+  const toggle = (id: number, on: boolean) => setSelected(prev => { const n = new Set(prev); if (on) n.add(id); else n.delete(id); return n })
 
   const setVisibility = async (o: Offer, action: "list" | "unlist") => {
     setBusyId(o.id); setError(null); setNotice(null)
     try {
-      const res = await fetch(`/api/gameboost/offers/${o.id}/visibility`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
-      })
+      const res = await fetch(`/api/gameboost/offers/${o.id}/visibility`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, row: o.sheet?.row }) })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error)
       replaceOffer(data.offer)
@@ -127,7 +159,7 @@ export default function ManageOffers() {
     setConfirmDelete(null)
     setBusyId(o.id); setError(null); setNotice(null)
     try {
-      const res = await fetch(`/api/gameboost/offers/${o.id}`, { method: "DELETE" })
+      const res = await fetch(`/api/gameboost/offers/${o.id}?row=${o.sheet?.row ?? ""}`, { method: "DELETE" })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error)
       setOffers(prev => prev.filter(x => x.id !== o.id))
@@ -139,98 +171,82 @@ export default function ManageOffers() {
     }
   }
 
-  /* ---------------- dead link check (source page says "offer not found") ---------------- */
-  type LinkResult = { row: number; gbId: number; title: string; link: string; employee: string; status: string; message?: string }
-  const [check, setCheck] = useState<{ running: boolean; checked: number; total: number; dead: LinkResult[]; unchecked: LinkResult[]; done: boolean }>({
-    running: false, checked: 0, total: 0, dead: [], unchecked: [], done: false,
-  })
-  const [selected, setSelected] = useState<Set<number>>(new Set())
-  const [bulk, setBulk] = useState<{ running: boolean; done: number; total: number; failed: string[] } | null>(null)
-  // Which bulk action is waiting for the user's confirmation (nothing runs until they confirm)
-  const [pendingAction, setPendingAction] = useState<"delete" | "unlist" | null>(null)
-  const stopCheck = useRef(false)
-
-  const [checkStats, setCheckStats] = useState<string | null>(null)
-
-  const runLinkCheck = async () => {
-    stopCheck.current = false
-    setError(null); setNotice(null); setBulk(null); setPendingAction(null); setSelected(new Set()); setCheckStats(null)
-    setCheck({ running: true, checked: 0, total: 0, dead: [], unchecked: [], done: false })
-    const dead: LinkResult[] = []
-    const unchecked: LinkResult[] = []
-    try {
-      // Step 1: match sheet rows to live GameBoost offers (by id, or by title for older listings)
-      setCheckStats("Loading your GameBoost offers and matching them to the sheet...")
-      const prep = await fetch("/api/gameboost/check-links", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "prepare" }),
-      })
-      const p = await prep.json()
-      if (!prep.ok) throw new Error(p.error || "Could not prepare the link check")
-      const items: LinkResult[] = p.items || []
-      const st = p.stats || {}
-      setCheckStats(
-        `${st.liveOffers} live offers on GameBoost · ${st.toCheck} matched to a sheet link` +
-        (st.matchedByTitle ? ` (${st.matchedByTitle} older rows linked by title)` : "") +
-        (st.ambiguous ? ` · ${st.ambiguous} skipped: same title on several offers` : "") +
-        (st.notOnGameBoost ? ` · ${st.notOnGameBoost} sheet rows not live on GameBoost` : "")
-      )
-
-      // Step 2: open the links in batches
-      setCheck({ running: true, checked: 0, total: items.length, dead: [], unchecked: [], done: false })
-      const BATCH = 30
-      for (let i = 0; i < items.length && !stopCheck.current; i += BATCH) {
-        const res = await fetch("/api/gameboost/check-links", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "check", items: items.slice(i, i + BATCH) }),
-        })
-        const data = await res.json()
-        if (!res.ok) throw new Error(data.error || "Link check failed")
-        for (const r of data.results as LinkResult[]) {
-          if (r.status === "not_found") dead.push(r)
-          else if (r.status === "error") unchecked.push(r)
-        }
-        setCheck({ running: true, checked: Math.min(i + BATCH, items.length), total: items.length, dead: [...dead], unchecked: [...unchecked], done: false })
+  /** Only ever called from the confirmation box's "Yes" button. One GameBoost call per offer, one after another. */
+  const runBulk = async (action: PendingAction) => {
+    setPendingAction(null)
+    const list = (action === "delete" ? targets.remove : action === "draft" ? targets.draft : targets.list) as unknown as Offer[]
+    const what = action === "delete" ? "Deleting" : action === "draft" ? "Moving to draft" : "Listing"
+    const failed: string[] = []
+    const removed: number[] = []
+    setBulk({ what, done: 0, total: list.length, failed: [] })
+    for (const [n, o] of list.entries()) {
+      try {
+        const res = action === "delete"
+          ? await fetch(`/api/gameboost/offers/${o.id}?row=${o.sheet?.row ?? ""}`, { method: "DELETE" })
+          : await fetch(`/api/gameboost/offers/${o.id}/visibility`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: action === "draft" ? "unlist" : "list", row: o.sheet?.row }) })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) failed.push(`#${o.id}: ${data.error || res.status}`)
+        else if (action === "delete") removed.push(o.id)
+        else if (data.offer) replaceOffer(data.offer)
+      } catch {
+        failed.push(`#${o.id}: connection error`)
       }
-      // Nothing is pre-selected and nothing is changed: the user decides what to do with the list
+      setBulk({ what, done: n + 1, total: list.length, failed: [...failed] })
+    }
+    if (removed.length) setOffers(prev => prev.filter(o => !removed.includes(o.id)))
+    setSelected(new Set())
+    setBulk(null)
+    setNotice(`${what}: ${list.length - failed.length} of ${list.length} done`)
+    if (failed.length) setError(failed.join("\n"))
+  }
+
+  /**
+   * "Offer not found" check of the ticked offers (or, with none ticked, all offers the filters show). 20 links per call,
+   * paused when FunPay slows us down; then a second pass re-checks what could not be opened and CONFIRMS every dead one,
+   * so a single bad answer never marks an offer dead. Nothing is changed: dead ones can then be selected and deleted.
+   */
+  const runLinkCheck = async () => {
+    stop.current = false
+    setError(null); setNotice(null); setPendingAction(null)
+    const base = (selected.size ? (targets.check as unknown as Offer[]) : shown).filter(o => /^https?:\/\//i.test(o.sheet?.link || ""))
+    const noLink = (selected.size ? shown.filter(o => selected.has(o.id)) : shown).length - base.length
+    if (!base.length) { setNotice("None of these offers has a source link in the sheet"); return }
+    const marks = new Map(links)
+    const pass = async (items: Offer[], phase: string, confirm: boolean) => {
+      setCheck({ running: true, phase, done: 0, total: items.length })
+      for (let i = 0; i < items.length && !stop.current; i += 20) {
+        const chunk = items.slice(i, i + 20)
+        const res = await fetch("/api/gameboost/check-links", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "check", items: chunk.map(o => ({ gbId: o.id, link: o.sheet!.link })) }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error || `Link check failed (HTTP ${res.status})`)
+        for (const r of data.results as { gbId: number; status: LinkMark; message?: string }[]) {
+          const prev = marks.get(r.gbId)
+          if (confirm && prev?.status === "not_found") marks.set(r.gbId, r.status === "not_found" ? { status: "not_found", message: r.message, confirmed: true } : { status: r.status, message: r.message })
+          else marks.set(r.gbId, { status: r.status, message: r.message })
+        }
+        setLinks(new Map(marks))
+        setCheck({ running: true, phase, done: Math.min(i + 20, items.length), total: items.length })
+        if (data.blocked) await new Promise(r => setTimeout(r, 8000)) // FunPay is busy: slow down
+      }
+    }
+    try {
+      await pass(base, "Checking offer links", false)
+      const again = base.filter(o => ["error", "not_found"].includes(marks.get(o.id)?.status || ""))
+      if (again.length && !stop.current) {
+        await new Promise(r => setTimeout(r, 3000))
+        await pass(again, "Double-checking dead / unopened links", true)
+      }
+      const dead = base.filter(o => marks.get(o.id)?.status === "not_found").length
+      const err = base.filter(o => marks.get(o.id)?.status === "error").length
+      setNotice(`Checked ${base.length} link(s): ${dead} not found (each confirmed twice)${err ? `, ${err} could not be opened (never counted as dead)` : ""}${noLink ? ` · ${noLink} offer(s) have no source link in the sheet` : ""}. Use "Select not found" to act on them.`)
     } catch (e) {
       setError(e instanceof Error ? e.message : "Link check failed")
     } finally {
-      setCheck(c => ({ ...c, running: false, done: true }))
+      setCheck(null)
     }
-  }
-
-  /** Only ever called from the confirmation box's "Yes" button. */
-  const runBulk = async (action: "delete" | "unlist") => {
-    setPendingAction(null)
-    const chosen = check.dead.filter(d => selected.has(d.gbId))
-    const ids = chosen.map(d => d.gbId)
-    const rowOf = new Map(chosen.map(d => [d.gbId, d.row]))
-    setBulk({ running: true, done: 0, total: ids.length, failed: [] })
-    const failed: string[] = []
-    const finished: number[] = []
-    for (const [n, id] of ids.entries()) {
-      try {
-        const res = action === "delete"
-          ? await fetch(`/api/gameboost/offers/${id}?row=${rowOf.get(id) ?? ""}`, { method: "DELETE" })
-          : await fetch(`/api/gameboost/offers/${id}/visibility`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "unlist", row: rowOf.get(id) }) })
-        const data = await res.json().catch(() => ({}))
-        if (!res.ok) failed.push(`#${id}: ${data.error || res.status}`)
-        else finished.push(id)
-      } catch {
-        failed.push(`#${id}: connection error`)
-      }
-      setBulk({ running: true, done: n + 1, total: ids.length, failed: [...failed] })
-    }
-    setBulk({ running: false, done: ids.length, total: ids.length, failed })
-    {
-      setCheck(c => ({ ...c, dead: c.dead.filter(d => !finished.includes(d.gbId)) }))
-      setOffers(prev => prev.filter(o => !finished.includes(o.id)))
-    }
-    setSelected(new Set())
-    setNotice(`${action === "delete" ? "Deleted" : "Unlisted"} ${finished.length} of ${ids.length} offer(s)${failed.length ? ` - ${failed.length} failed` : ""}`)
   }
 
   const syncSheet = async () => {
@@ -247,236 +263,197 @@ export default function ManageOffers() {
     }
   }
 
+  const allShownTicked = shown.length > 0 && shown.every(o => selected.has(o.id))
+  const field = "rounded-md border border-neutral-600 bg-neutral-200 text-neutral-900 px-2 h-9 text-sm"
+  const busyAny = !!check?.running || !!bulk || !!loaded?.running
+
   return (
     <section className="flex w-full max-w-300 px-[5%] md:px-[10%] py-20">
       <Card className="bg-neutral-700/70 border-0 w-full">
         <CardHeader className="border-b-neutral-400 border-b">
           <NavBar active="manage" />
           <CardTitle className="text-white">Manage GameBoost offers</CardTitle>
-          <CardDescription>Live from your GameBoost account. Edit, list/unlist or delete. Changes are mirrored to the sheet.</CardDescription>
+          <CardDescription>Live from your GameBoost account. Filter, tick and act in bulk, or edit one offer. Changes are mirrored to the sheet.</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex flex-col md:flex-row gap-2">
-            <Input
-              className="border-neutral-600 bg-neutral-200 text-neutral-900"
-              placeholder="Search by id, title or description"
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              onKeyDown={e => e.key === "Enter" && load()}
-            />
-            <select
-              className="rounded-md border border-neutral-600 bg-neutral-200 text-neutral-900 px-2 h-9 text-sm"
-              value={status}
-              onChange={e => setStatus(e.target.value)}
-              aria-label="Status filter"
-            >
-              {STATUSES.map(s => <option key={s} value={s}>{s || "All statuses"}</option>)}
-            </select>
-            <Button type="button" variant="secondary" onClick={() => load()} disabled={loading}>
-              {loading ? "Loading..." : "Search"}
-            </Button>
-            <Button type="button" variant="secondary" onClick={syncSheet} disabled={syncing} title="Update GB_STATUS / price / title in the sheet from GameBoost">
-              {syncing ? "Refreshing..." : "Refresh sheet from GameBoost"}
-            </Button>
-          </div>
-
-          {/* Dead link check */}
-          <div className="border border-orange-700/60 bg-orange-950/20 rounded-lg p-3 space-y-3 text-white">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" variant="secondary" onClick={runLinkCheck} disabled={check.running || !!bulk?.running}>
-                {check.running ? (check.total ? `Checking links... ${check.checked}/${check.total}` : "Preparing...") : "Check offer links for \"offer not found\""}
-              </Button>
-              {check.running && (
-                <Button type="button" size="sm" variant="ghost" className="text-neutral-300" onClick={() => { stopCheck.current = true }}>Stop</Button>
+        <CardContent className="space-y-4 text-white">
+          {/* ---------- filters ---------- */}
+          <div className="space-y-2 rounded-lg border border-neutral-600 bg-neutral-900/60 p-3 text-sm">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-neutral-300">Status</span>
+              {LOAD_STATUSES.map(st => {
+                const on = filters.statuses.includes(st)
+                return (
+                  <button key={st} type="button" onClick={() => setF({ statuses: on ? filters.statuses.filter(x => x !== st) : [...filters.statuses, st] })}
+                    className={`rounded px-2 py-0.5 text-xs ${on ? `${statusColor[st] || "bg-neutral-600"} font-semibold ring-1 ring-white/60` : "bg-neutral-800 text-neutral-400"}`}>{st}</button>
+                )
+              })}
+              <button type="button" className="text-xs text-neutral-400 underline" onClick={() => setF({ statuses: [] })}>all</button>
+              {statusesChanged && (
+                <Button size="sm" variant="secondary" className="ml-2 h-7" disabled={busyAny} onClick={() => loadAll(filters.statuses)}>Load these statuses</Button>
               )}
-              <span className="text-xs text-neutral-400">Only checks and lists - nothing is changed until you select offers and confirm.</span>
             </div>
-
-            {checkStats && <p className="text-xs text-neutral-300">{checkStats}</p>}
-            {(check.running || bulk?.running) && (
-              <ProgressToastStack>
-                {check.running && (
-                  <ProgressToast
-                    label="Checking offer links"
-                    done={check.checked}
-                    total={check.total}
-                    color="bg-orange-500"
-                    detail={`${check.dead.length} not found${check.unchecked.length ? ` · ${check.unchecked.length} couldn't be opened` : ""}`}
-                    onStop={() => { stopCheck.current = true }}
-                  />
-                )}
-                {bulk?.running && <ProgressToast label="Working on selected offers" done={bulk.done} total={bulk.total} color="bg-sky-500" />}
-              </ProgressToastStack>
-            )}
-            {(check.running || check.done) && (
-              <p className="text-sm">
-                {check.checked}/{check.total} checked · <b className="text-red-400">{check.dead.length} not found</b>
-                {check.unchecked.length > 0 && <span className="text-yellow-300"> · {check.unchecked.length} couldn&apos;t be opened (not counted)</span>}
-              </p>
-            )}
-
-            {check.dead.length > 0 && (
-              <>
-                <div className="flex flex-wrap items-center gap-3 text-sm">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input type="checkbox" className="size-4"
-                      checked={selected.size > 0 && selected.size === check.dead.length}
-                      onChange={e => { setPendingAction(null); setSelected(e.target.checked ? new Set(check.dead.map(d => d.gbId)) : new Set()) }} />
-                    Select all ({selected.size}/{check.dead.length})
-                  </label>
-                  <Button type="button" size="sm" variant="destructive" disabled={!selected.size || !!bulk?.running || check.running} onClick={() => setPendingAction("delete")}>
-                    Delete selected ({selected.size})...
-                  </Button>
-                  <Button type="button" size="sm" variant="secondary" disabled={!selected.size || !!bulk?.running || check.running} onClick={() => setPendingAction("unlist")}>
-                    Unlist selected ({selected.size})...
-                  </Button>
-                  {bulk && <span className="text-xs text-neutral-300">{bulk.running ? `Working ${bulk.done}/${bulk.total}...` : `Done ${bulk.done}/${bulk.total}`}</span>}
-                </div>
-                {pendingAction && (
-                  <div role="alertdialog" className={`rounded-lg border p-3 space-y-2 ${pendingAction === "delete" ? "border-red-600 bg-red-950/50" : "border-sky-600 bg-sky-950/40"}`}>
-                    <p className="font-semibold">
-                      {pendingAction === "delete"
-                        ? `Permanently delete ${selected.size} offer(s) from GameBoost?`
-                        : `Unlist (hide) ${selected.size} offer(s) on GameBoost?`}
-                    </p>
-                    <p className="text-xs text-neutral-300">
-                      {pendingAction === "delete"
-                        ? "This cannot be undone. Their sheet rows stay and are marked \"deleted\". Offers with orders or that are sold are skipped automatically."
-                        : "They move to draft and can be listed again later. Their sheet rows are marked \"draft\"."}
-                    </p>
-                    <div className="flex gap-2">
-                      <Button type="button" size="sm" variant={pendingAction === "delete" ? "destructive" : "secondary"} onClick={() => runBulk(pendingAction)}>
-                        {pendingAction === "delete" ? `Yes, delete ${selected.size}` : `Yes, unlist ${selected.size}`}
-                      </Button>
-                      <Button type="button" size="sm" variant="ghost" className="text-neutral-200" onClick={() => setPendingAction(null)}>
-                        Cancel
-                      </Button>
-                    </div>
-                  </div>
-                )}
-                {bulk && bulk.failed.length > 0 && (
-                  <p className="text-xs text-red-300 whitespace-pre-wrap">{bulk.failed.join("\n")}</p>
-                )}
-                <ul className="max-h-80 overflow-auto divide-y divide-neutral-700 text-sm">
-                  {check.dead.map(d => (
-                    <li key={d.gbId} className="flex items-start gap-2 py-1.5">
-                      <input type="checkbox" className="size-4 mt-0.5" checked={selected.has(d.gbId)}
-                        onChange={e => setSelected(prev => { setPendingAction(null); const n = new Set(prev); if (e.target.checked) n.add(d.gbId); else n.delete(d.gbId); return n })} />
-                      <div className="min-w-0">
-                        <p className="break-words">{d.title} <span className="text-neutral-500">#{d.gbId} · row {d.row} · {d.employee}</span></p>
-                        <a href={d.link} target="_blank" rel="noreferrer" className="text-xs text-neutral-400 underline break-all">{d.link}</a>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-            {check.done && !check.running && check.dead.length === 0 && check.total > 0 && (
-              <p className="text-sm text-green-400">No dead links found.</p>
-            )}
-            {check.unchecked.length > 0 && !check.running && (
-              <details className="text-xs text-neutral-400">
-                <summary className="cursor-pointer">Links that couldn&apos;t be opened ({check.unchecked.length})</summary>
-                <ul className="mt-1 space-y-0.5">
-                  {check.unchecked.map(u => <li key={u.gbId}>#{u.gbId} {u.title} - {u.message}</li>)}
-                </ul>
-              </details>
-            )}
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="flex flex-col text-xs text-neutral-300">Created from<input type="date" className={field} value={filters.from} onChange={e => setF({ from: e.target.value })} /></label>
+              <label className="flex flex-col text-xs text-neutral-300">to<input type="date" className={field} value={filters.to} onChange={e => setF({ to: e.target.value })} /></label>
+              <label className="flex flex-col text-xs text-neutral-300">Seller
+                <select className={field} value={filters.seller} onChange={e => setF({ seller: e.target.value })}>
+                  <option value="">all</option>
+                  {sellers.map(s => <option key={s} value={s}>{s}</option>)}
+                </select>
+              </label>
+              <label className="flex flex-col text-xs text-neutral-300">FunPay link
+                <select className={field} value={filters.link} onChange={e => setF({ link: e.target.value as OfferFilters["link"] })}>
+                  <option value="">any</option>
+                  <option value="not_found">not found (dead)</option>
+                  <option value="ok">open</option>
+                  <option value="error">could not be opened</option>
+                  <option value="unchecked">not checked yet</option>
+                </select>
+              </label>
+              <label className="flex min-w-48 flex-1 flex-col text-xs text-neutral-300">Search (id, title, game, link)
+                <Input className="border-neutral-600 bg-neutral-200 text-neutral-900" value={filters.text} onChange={e => setF({ text: e.target.value })} />
+              </label>
+              <Button type="button" variant="secondary" disabled={busyAny} onClick={() => loadAll(filters.statuses)}>{loaded?.running ? `Loading… ${loaded.done}` : "Reload"}</Button>
+              <Button type="button" variant="secondary" onClick={syncSheet} disabled={syncing} title="Update GB_STATUS / price / title in the sheet from GameBoost">
+                {syncing ? "Refreshing..." : "Refresh sheet from GameBoost"}
+              </Button>
+            </div>
+            <p className="text-xs text-neutral-400">
+              {loaded?.running ? `Loading offers… ${loaded.done}` : `${offers.length} offer(s) loaded (${(loaded?.statuses || []).join(", ")}) · `}
+              {!loaded?.running && <b className="text-neutral-200">{shown.length} match the filters</b>}
+            </p>
           </div>
 
-          {error && <p className="text-red-400 bg-red-950/30 p-2 rounded text-sm whitespace-pre-wrap">{error}</p>}
-          {notice && <p className="text-green-400 bg-green-950/30 p-2 rounded text-sm">{notice}</p>}
+          {/* ---------- bulk actions ---------- */}
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-neutral-600 bg-neutral-900/60 p-3 text-sm">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" className="size-4" checked={allShownTicked} disabled={!shown.length}
+                onChange={e => { setPendingAction(null); setSelected(e.target.checked ? new Set(shown.map(o => o.id)) : new Set()) }} />
+              Select all shown ({shown.length})
+            </label>
+            {deadShown.length > 0 && (
+              <Button size="sm" variant="secondary" onClick={() => { setPendingAction(null); setSelected(new Set(deadShown.map(o => o.id))) }}>Select not found ({deadShown.length})</Button>
+            )}
+            <Button size="sm" variant="ghost" className="text-neutral-300" disabled={!selected.size} onClick={() => { setSelected(new Set()); setPendingAction(null) }}>Clear ({selected.size})</Button>
+            <span className="mx-1 h-5 w-px bg-neutral-600" />
+            <Button size="sm" className="bg-emerald-600 hover:bg-emerald-500" disabled={busyAny || !targets.list.length} onClick={() => setPendingAction("list")}>List ({targets.list.length})</Button>
+            <Button size="sm" variant="secondary" disabled={busyAny || !targets.draft.length} onClick={() => setPendingAction("draft")}>Move to draft ({targets.draft.length})</Button>
+            <Button size="sm" variant="destructive" disabled={busyAny || !targets.remove.length} onClick={() => setPendingAction("delete")}>Delete ({targets.remove.length})</Button>
+            <span className="mx-1 h-5 w-px bg-neutral-600" />
+            <Button size="sm" className="bg-orange-600 hover:bg-orange-500" disabled={busyAny || !shown.length} onClick={runLinkCheck}
+              title="Opens each offer's FunPay link: 'not found' pages are marked (double-checked). Nothing is changed.">
+              Check FunPay links ({selected.size ? targets.check.length : shown.filter(o => o.sheet?.link).length}{selected.size ? " ticked" : " shown"})
+            </Button>
+            {check?.running && <Button size="sm" variant="ghost" className="text-neutral-300" onClick={() => { stop.current = true }}>Stop</Button>}
+          </div>
 
-          {!loading && offers.length === 0 && !error && (
-            <p className="text-neutral-400 text-sm">No offers found.</p>
+          {pendingAction && (
+            <div role="alertdialog" className={`space-y-2 rounded-lg border p-3 ${pendingAction === "delete" ? "border-red-600 bg-red-950/50" : "border-sky-600 bg-sky-950/40"}`}>
+              <p className="font-semibold">
+                {pendingAction === "delete" ? `Permanently delete ${targets.remove.length} offer(s) from GameBoost?`
+                  : pendingAction === "draft" ? `Move ${targets.draft.length} listed offer(s) to draft (hidden)?`
+                  : `List ${targets.list.length} draft offer(s) for sale?`}
+              </p>
+              <p className="text-xs text-neutral-300">
+                {pendingAction === "delete"
+                  ? "This cannot be undone. Their sheet rows stay and are marked \"deleted\". Offers with orders, sold or processing ones are never included."
+                  : pendingAction === "draft" ? "They can be listed again later. Their sheet rows show \"draft\"."
+                  : "They go on sale on GameBoost. GameBoost may refuse an offer (for example without a picture): it is reported here."}
+                {selected.size > (pendingAction === "delete" ? targets.remove : pendingAction === "draft" ? targets.draft : targets.list).length && " Ticked offers this does not apply to are skipped."}
+              </p>
+              <div className="flex gap-2">
+                <Button size="sm" variant={pendingAction === "delete" ? "destructive" : "secondary"} onClick={() => runBulk(pendingAction)}>
+                  Yes, {pendingAction === "delete" ? `delete ${targets.remove.length}` : pendingAction === "draft" ? `move ${targets.draft.length} to draft` : `list ${targets.list.length}`}
+                </Button>
+                <Button size="sm" variant="ghost" className="text-neutral-200" onClick={() => setPendingAction(null)}>Cancel</Button>
+              </div>
+            </div>
           )}
 
+          {(check?.running || bulk || loaded?.running) && (
+            <ProgressToastStack>
+              {loaded?.running && <ProgressToast label="Loading offers" done={loaded.done} total={Math.max(loaded.done, 1)} color="bg-sky-500" />}
+              {check?.running && (
+                <ProgressToast label={check.phase} done={check.done} total={check.total} color="bg-orange-500"
+                  detail={`${[...links.values()].filter(l => l.status === "not_found").length} not found so far`} onStop={() => { stop.current = true }} />
+              )}
+              {bulk && <ProgressToast label={bulk.what} done={bulk.done} total={bulk.total} color="bg-sky-500" detail={bulk.failed.length ? `${bulk.failed.length} failed` : undefined} />}
+            </ProgressToastStack>
+          )}
+
+          {error && <p className="whitespace-pre-wrap rounded bg-red-950/30 p-2 text-sm text-red-400">{error}</p>}
+          {notice && <p className="rounded bg-green-950/30 p-2 text-sm text-green-400">{notice}</p>}
+
+          {!loaded?.running && shown.length === 0 && !error && <p className="text-sm text-neutral-400">No offers match the filters.</p>}
+
           <ul className="space-y-3">
-            {offers.map(o => {
+            {pageItems.map(o => {
               const status = txt(o.status)
               const editable = EDITABLE.includes(status)
               const hasOrders = !!o.account_order_ids?.length
               const busy = busyId === o.id
+              const lk = links.get(o.id)
+              const day = createdDay(o as unknown as ManagedOffer)
               return (
-                <li key={o.id} className="border border-neutral-600 bg-neutral-900 rounded-lg p-3 text-white">
+                <li key={o.id} className={`rounded-lg border bg-neutral-900 p-3 text-white ${selected.has(o.id) ? "border-sky-500" : "border-neutral-600"}`}>
                   <div className="flex gap-3">
+                    <input type="checkbox" className="mt-1 size-4 shrink-0" checked={selected.has(o.id)} onChange={e => { setPendingAction(null); toggle(o.id, e.target.checked) }} aria-label={`Select #${o.id}`} />
                     {o.image_urls?.[0] && (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={o.image_urls[0]} alt="" className="w-20 h-20 object-cover rounded hidden sm:block" />
+                      <img src={o.image_urls[0]} alt="" className="hidden h-20 w-20 rounded object-cover sm:block" />
                     )}
-                    <div className="flex-1 min-w-0 space-y-1">
+                    <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className={`text-xs px-2 py-0.5 rounded ${statusColor[status] || "bg-neutral-600"}`}>{status}</span>
+                        <span className={`rounded px-2 py-0.5 text-xs ${statusColor[status] || "bg-neutral-600"}`}>{status}</span>
                         <span className="text-xs text-neutral-400">#{o.id}</span>
+                        {day && <span className="text-xs text-neutral-400">created {day}</span>}
                         {o.game?.name && <span className="text-xs text-neutral-400">{txt(o.game.name)}</span>}
-                        {o.is_manual_delivery && (
-                          <span className="text-xs text-sky-300">manual{o.delivery_time?.format ? ` · ${txt(o.delivery_time.format)}` : ""}</span>
-                        )}
+                        {o.is_manual_delivery && <span className="text-xs text-sky-300">manual{o.delivery_time?.format ? ` · ${txt(o.delivery_time.format)}` : ""}</span>}
                         {hasOrders && <span className="text-xs text-purple-300">orders: {o.account_order_ids!.join(", ")}</span>}
+                        {lk && (
+                          <span title={lk.message} className={`rounded px-1.5 py-0.5 text-xs ${lk.status === "not_found" ? "bg-red-700 font-semibold" : lk.status === "ok" ? "bg-green-800" : "bg-yellow-700"}`}>
+                            FunPay: {lk.status === "not_found" ? `not found${lk.confirmed ? " ✓✓" : ""}` : lk.status === "ok" ? "open" : "couldn't open"}
+                          </span>
+                        )}
                       </div>
-                      <p className="font-medium break-words">{txt(o.title)}</p>
+                      <p className="break-words font-medium">{txt(o.title)}</p>
                       <p className="text-sm">
                         <b>{txt(o.price_display) || `€${txt(o.price)}`}</b>
                         {o.views !== undefined && o.views !== null && <span className="text-neutral-400"> · {txt(o.views)} views</span>}
                         {o.sheet ? (
                           <span className="text-neutral-400">
                             {" "}· sheet row {o.sheet.row} · {o.sheet.employee}
-                            {o.sheet.link && (
-                              <> · <a className="underline" href={o.sheet.link} target="_blank" rel="noreferrer">source</a></>
-                            )}
+                            {o.sheet.link && <> · <a className="underline" href={o.sheet.link} target="_blank" rel="noreferrer">source</a></>}
                           </span>
-                        ) : (
-                          <span className="text-neutral-500"> · not in sheet</span>
-                        )}
+                        ) : <span className="text-neutral-500"> · not in sheet</span>}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-2 mt-3">
-                    <Button size="sm" variant="secondary" disabled={!editable || busy} onClick={() => setEditing(editing === o.id ? null : o.id)}>
-                      {editing === o.id ? "Close edit" : "Edit"}
-                    </Button>
-                    {status === "listed" && (
-                      <Button size="sm" variant="secondary" disabled={busy} onClick={() => setVisibility(o, "unlist")}>Unlist (hide)</Button>
-                    )}
-                    {status === "draft" && (
-                      <Button size="sm" variant="secondary" disabled={busy} onClick={() => setVisibility(o, "list")}>List (publish)</Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="destructive"
-                      disabled={!editable || hasOrders || busy}
-                      onClick={() => askDelete(o)}
-                      title={!editable || hasOrders ? "Only draft/listed offers without orders can be deleted" : "Permanent"}
-                    >
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Button size="sm" variant="secondary" disabled={!editable || busy} onClick={() => setEditing(editing === o.id ? null : o.id)}>{editing === o.id ? "Close edit" : "Edit"}</Button>
+                    {status === "listed" && <Button size="sm" variant="secondary" disabled={busy} onClick={() => setVisibility(o, "unlist")}>Move to draft</Button>}
+                    {status === "draft" && <Button size="sm" variant="secondary" disabled={busy} onClick={() => setVisibility(o, "list")}>List (publish)</Button>}
+                    <Button size="sm" variant="destructive" disabled={!editable || hasOrders || busy} onClick={() => askDelete(o)}
+                      title={!editable || hasOrders ? "Only draft/listed offers without orders can be deleted" : "Permanent"}>
                       {confirmDelete === o.id ? "Click again to DELETE permanently" : "Delete"}
                     </Button>
-                    {busy && <span className="text-xs text-neutral-400 self-center">Working...</span>}
+                    {busy && <span className="self-center text-xs text-neutral-400">Working...</span>}
                   </div>
 
                   {editing === o.id && (
-                    <EditOffer
-                      offer={o}
-                      onSaved={(updated, warn) => {
-                        replaceOffer(updated)
-                        setEditing(null)
-                        setNotice(`#${o.id} saved${warn ? ` (${warn})` : ""}`)
-                      }}
-                    />
+                    <EditOffer offer={o} onSaved={(updated, warn) => { replaceOffer(updated); setEditing(null); setNotice(`#${o.id} saved${warn ? ` (${warn})` : ""}`) }} />
                   )}
                 </li>
               )
             })}
           </ul>
 
-          {(paging.prev || paging.next) && (
+          {pages > 1 && (
             <div className="flex items-center justify-between text-sm text-neutral-300">
-              <Button size="sm" variant="secondary" disabled={!paging.prev || loading} onClick={() => load(paging.prev)}>← Prev</Button>
-              <span>
-                {paging.current && paging.last ? `Page ${paging.current} of ${paging.last}` : ""}
-                {paging.total !== null ? ` · ${paging.total} offers` : ""}
-              </span>
-              <Button size="sm" variant="secondary" disabled={!paging.next || loading} onClick={() => load(paging.next)}>Next →</Button>
+              <Button size="sm" variant="secondary" disabled={page === 0} onClick={() => setPage(p => p - 1)}>← Prev</Button>
+              <span>Page {page + 1} of {pages} · {shown.length} offers</span>
+              <Button size="sm" variant="secondary" disabled={page >= pages - 1} onClick={() => setPage(p => p + 1)}>Next →</Button>
             </div>
           )}
         </CardContent>
