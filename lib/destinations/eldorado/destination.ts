@@ -1,5 +1,5 @@
 import { buildAccountOffer, DEFAULT_ELDORADO_DELIVERY, ELDORADO_LIMITS, eldoradoImagePlan, type EldoradoDelivery, type EldoradoImage } from "./offer"
-import { fillAttributes, matchEldoradoGame, validateAttributes, type AttrSpec, type EldoradoGame, type LibraryGame, type OfferAttribute } from "./library"
+import { fillAttributes, matchEldoradoGame, matchServer, serverOptions, validateAttributes, type AttrSpec, type EldoradoGame, type LibraryGame, type OfferAttribute, type ServerOption, type TradeEnv } from "./library"
 import type { PublishSettings } from "../types"
 
 /** GameBoost settings + Eldorado's own delivery time (account offers: 20 minutes or 1 day). */
@@ -28,12 +28,16 @@ export type EldoradoItem = {
   gameNames: string[]
   params: Record<string, string>
   /** Details reviewed (and maybe edited) on the page after Prepare. Used when they are for the same game; checked first. */
-  eldorado?: { gameId: string; attributes: OfferAttribute[] }
+  eldorado?: { gameId: string; attributes: OfferAttribute[]; tradeEnvironmentId?: string }
 }
 
 /** Prepared for Eldorado during Prepare: the game, its details (spec) and the values filled from the page. */
 export type EldoradoPrep =
-  | { ref: string; status: "ok"; game: EldoradoGame; specs: AttrSpec[]; attributes: OfferAttribute[]; defaulted: string[]; found: string[]; images?: ImageCheck[] }
+  | {
+      ref: string; status: "ok"; game: EldoradoGame; specs: AttrSpec[]; attributes: OfferAttribute[]; defaulted: string[]; found: string[]; images?: ImageCheck[]
+      /** The game's servers on Eldorado (empty = none) and the one chosen from the FunPay "Server" ("EU West" -> "Europe West"). */
+      servers?: ServerOption[]; tradeEnvironmentId?: string
+    }
   | { ref: string; status: "needs_game"; message: string }
   | { ref: string; status: "error"; message: string }
 
@@ -42,7 +46,7 @@ export type ImageCheck = { url: string; ok: boolean; problem?: string }
 
 export async function prepareForEldorado(
   item: Pick<EldoradoItem, "ref" | "categoryId" | "category" | "gameNames" | "params"> & { images?: string[]; text?: string },
-  deps: Pick<EldoradoDeps, "library" | "attributes" | "savedGame" | "saveGame"> & { checkImage?: (url: string) => Promise<ImageCheck> },
+  deps: Pick<EldoradoDeps, "library" | "attributes" | "servers" | "savedGame" | "saveGame"> & { checkImage?: (url: string) => Promise<ImageCheck> },
   picks: Record<string, EldoradoGame> = {}
 ): Promise<EldoradoPrep> {
   try {
@@ -50,8 +54,11 @@ export async function prepareForEldorado(
     if (!game) return { ref: item.ref, status: "needs_game", message: `Pick the Eldorado game for "${item.category || item.gameNames[0] || "this category"}" (asked once, then remembered)` }
     const specs = await deps.attributes(game.gameId)
     const f = fillAttributes(specs, item.params, item.text)
+    const tree = await deps.servers(game.gameId)
+    const servers = serverOptions(tree)
+    const tradeEnvironmentId = matchServer(tree, item.params)
     const images = deps.checkImage && item.images?.length ? await Promise.all(item.images.slice(0, ELDORADO_LIMITS.images).map(u => deps.checkImage!(u))) : undefined
-    return { ref: item.ref, status: "ok", game, specs, attributes: f.attributes, defaulted: [...new Set(f.defaulted)], found: f.found, images }
+    return { ref: item.ref, status: "ok", game, specs, attributes: f.attributes, defaulted: [...new Set(f.defaulted)], found: f.found, images, servers, tradeEnvironmentId }
   } catch (e) {
     return { ref: item.ref, status: "error", message: `Eldorado details could not be loaded: ${e instanceof Error ? e.message : e}` }
   }
@@ -73,6 +80,8 @@ export type EldoradoResult = {
 export type EldoradoDeps = {
   library: () => Promise<LibraryGame[]>
   attributes: (gameId: string) => Promise<AttrSpec[]>
+  /** The game's servers ("trade environments"); [] when it has none. */
+  servers: (gameId: string) => Promise<TradeEnv[]>
   savedGame: (categoryId: string) => Promise<EldoradoGame | null>
   saveGame: (categoryId: string, game: EldoradoGame, by: "user" | "auto") => Promise<void>
   /** An offer of ours with this title already on Eldorado (any state). */
@@ -123,6 +132,12 @@ async function publishOne(item: EldoradoItem, settings: EldoradoSettings, deps: 
   if (existing) return { ref: item.ref, status: "duplicate", offerId: existing.id, game, error: `Already on Eldorado (${existing.state || "offer"} with the same title): not created again` }
 
   const specs = await deps.attributes(game.gameId)
+  const tree = await deps.servers(game.gameId)
+  const servers = serverOptions(tree)
+  const reviewedServer = item.eldorado && item.eldorado.gameId === game.gameId ? item.eldorado.tradeEnvironmentId : undefined
+  const tradeEnvironmentId = reviewedServer ?? matchServer(tree, item.params)
+  if (servers.length && (!tradeEnvironmentId || !servers.some(s => s.id === tradeEnvironmentId)))
+    return fail(`Pick the Eldorado server for this offer (FunPay says "${item.params.Server ?? item.params.Region ?? "nothing"}")`, { game })
   let attributes: OfferAttribute[]
   let defaulted: string[]
   if (item.eldorado && item.eldorado.gameId === game.gameId) {
@@ -158,7 +173,7 @@ async function publishOne(item: EldoradoItem, settings: EldoradoSettings, deps: 
   const built = buildAccountOffer({
     title: item.title, description: item.description, images: [], imageObjects: images, seller: item.seller, link: item.link, price: item.price,
     deliveryDuration: settings.deliveryDuration, deliveryUnit: settings.deliveryUnit, deliveryCode: settings.eldoradoDelivery ?? DEFAULT_ELDORADO_DELIVERY,
-    game: { gameId: game.gameId, rawAttributes: attributes },
+    game: { gameId: game.gameId, rawAttributes: attributes, tradeEnvironmentId: servers.length ? tradeEnvironmentId : undefined },
   })
   if (!built.ok) return fail(built.error, { game, defaulted })
   const warnings = [...built.warnings]

@@ -1,4 +1,5 @@
 import { findViolations } from "../cleaning/clean"
+import { imagePageProblem } from "./imageLinks"
 import { descriptionTag, listingProblems, resolvePrice } from "../offerRules"
 import { roundPrice, roundingNote } from "./pricing"
 import { CREDENTIALS_MAX, DEFAULT_CREDENTIALS_TEMPLATE, renderCredentials } from "./credentials"
@@ -52,6 +53,9 @@ export function parsePublishRequest(body: unknown): { error: string } | { items:
     if (!game || typeof game.id !== "number" || !game.slug) return { error: `${where}: no game` }
     const description = str("description").trim() || settings.defaultDescription?.trim() || descriptionTag(str("seller"), str("link"))
     const problems = listingProblems({ title: str("title"), description, imageUrls: images })
+    // web pages instead of pictures: GameBoost creates the offer but then refuses to list it (live 2026-12-17)
+    const pages = images.map(imagePageProblem).filter((x): x is string => !!x)
+    if (images.length && pages.length === images.length) problems.push(`no real picture (${pages[0]})`)
     if (problems.length) return { error: `${where} (${str("title").slice(0, 40)}): ${problems.join("; ")}` }
     const left = [...findViolations(str("title")), ...findViolations(str("description"))]
     if (left.length) return { error: `${where} (${str("title").slice(0, 40)}): still contains ${[...new Set(left.map(v => v.text))].join(", ")}` }

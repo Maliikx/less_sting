@@ -1,3 +1,4 @@
+import { imagePageProblem } from "./imageLinks"
 import { listingProblems } from "../offerRules"
 import { ensureOwnTab, quoteTab } from "../state/ownTab"
 import type { SheetsApi } from "../state/sheetStore"
@@ -22,6 +23,8 @@ export interface DefaultImageStore {
 export function defaultImageProblem(url: string): string | null {
   const u = String(url || "").trim()
   if (!/^https:\/\/\S+$/i.test(u)) return "Use a full https:// image link"
+  const page = imagePageProblem(u)
+  if (page) return page
   const p = listingProblems({ imageUrls: [u] })
   return p.length ? p.join("; ") : null
 }
@@ -38,7 +41,9 @@ export class MemoryDefaultImageStore implements DefaultImageStore {
 
 export class SheetDefaultImageStore implements DefaultImageStore {
   private ready: Promise<void> | null = null
-  constructor(private api: SheetsApi, private tab = "DEFAULT_IMG", private stamp: () => string = () => new Date().toISOString()) {}
+  /** Short read cache (per instance), so every prepare call does not re-read the tab (Google's per-minute read quota). */
+  private cache: { at: number; rows: ReturnType<SheetDefaultImageStore["fetchRows"]> } | null = null
+  constructor(private api: SheetsApi, private tab = "DEFAULT_IMG", private stamp: () => string = () => new Date().toISOString(), private cacheMs = 30_000) {}
 
   private range = (a1: string) => `${quoteTab(this.tab)}!${a1}`
   private ensure() {
@@ -51,7 +56,15 @@ export class SheetDefaultImageStore implements DefaultImageStore {
     return this.ready
   }
 
-  private async rows() {
+  private rows() {
+    if (this.cache && Date.now() - this.cache.at < this.cacheMs) return this.cache.rows
+    const rows = this.fetchRows()
+    this.cache = { at: Date.now(), rows }
+    rows.catch(() => (this.cache = null))
+    return rows
+  }
+
+  private async fetchRows() {
     await this.ensure()
     const values = await this.api.getValues(this.range("A2:D"))
     return values.map((r, i) => ({ rowNumber: i + 2, gameId: Number(r[0]), gameName: String(r[1] ?? ""), url: String(r[2] ?? "").trim(), updatedAt: String(r[3] ?? "") }))
@@ -71,5 +84,6 @@ export class SheetDefaultImageStore implements DefaultImageStore {
     const existing = rows.filter(r => r.gameId === img.gameId).pop()
     if (existing) await this.api.batchUpdate([{ range: this.range(`A${existing.rowNumber}:D${existing.rowNumber}`), values: [row] }])
     else await this.api.append(this.range("A:D"), [row])
+    this.cache = null // the next read sees the new image
   }
 }

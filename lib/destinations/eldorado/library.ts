@@ -1,3 +1,4 @@
+import { matchOption } from "../../optionMatch"
 /**
  * Eldorado's public game library and per-game offer details, as used by Eldorado's own website (found in its page code
  * 2026-12-02, checked live from the container):
@@ -97,6 +98,7 @@ export const DETAIL_SYNONYMS: Record<string, string[]> = {
   "legendary skins": ["legendaries"],
   heirloom: ["heirlooms", "relic", "relics"],
   "adventure rank": ["ar"],
+  "current rank": ["rank"],
 }
 
 /** The detail's base name and its synonyms, normalised. */
@@ -187,7 +189,8 @@ export function fillAttributes(specs: AttrSpec[], params: Record<string, string>
       const label = paramFor(s.name, params)
       if (label) {
         const t = norm(params[label])
-        const exact = opts.filter(o => norm(o.name) === t)
+        const named = matchOption(params[label], opts.map(o => o.name)) // "EU West" = "Europe West"
+        const exact = named ? opts.filter(o => o.name === named) : opts.filter(o => norm(o.name) === t)
         const inside = opts.filter(o => norm(o.name).length > 2 && ` ${t} `.includes(` ${norm(o.name)} `))
         if (exact.length === 1) ids = [exact[0].id]
         else if (s.isMultiselect && inside.length) ids = inside.map(o => o.id)
@@ -235,4 +238,46 @@ export function describeAttribute(specs: AttrSpec[], a: OfferAttribute): string 
   if (a.type === "Numeric") return `${s.name}: ${a.value}${s.type === "Numeric" && s.units ? s.units : ""}`
   const names = a.values.map(v => (s.type === "Select" ? s.selectValues.find(o => o.id === v)?.name : v) || v)
   return `${s.name}: ${names.join(", ")}`
+}
+
+/* ------------------------------------------------------------ servers / regions ("trade environments") */
+
+/**
+ * Some games have servers on Eldorado that are NOT game details but the offer's "trade environment" (League of Legends:
+ * Server = Europe West / Europe Nordic & East / ...; checked live 2026-12-17 on GET /api/library/17/Account). An offer
+ * sends the chosen (lowest) one as augmentedGame.tradeEnvironmentId, like Eldorado's own website.
+ */
+export type TradeEnv = { id: string; name?: string; value?: string; isDefault?: boolean; isHidden?: boolean; childTradeEnvironments?: TradeEnv[] | null }
+export type ServerOption = { id: string; label: string; value: string }
+export const gameCategoryUrl = (gameId: string) => `https://www.eldorado.gg/api/library/${encodeURIComponent(gameId)}/Account?locale=en`
+
+/** Every selectable (lowest) server, labelled with its parents ("Region: Europe › Server: EU West"). Hidden ones left out. */
+export function serverOptions(tree: TradeEnv[] | null | undefined, parents: string[] = []): ServerOption[] {
+  const out: ServerOption[] = []
+  for (const t of tree || []) {
+    if (t.isHidden) continue
+    const here = [...parents, String(t.value ?? t.id)]
+    if (t.childTradeEnvironments?.length) out.push(...serverOptions(t.childTradeEnvironments, here))
+    else out.push({ id: String(t.id), label: here.join(" › "), value: String(t.value ?? "") })
+  }
+  return out
+}
+
+/** The server named by the FunPay parameter of the same name ("Server: EU West" -> "Europe West"); a lone/default one; else none. */
+export function matchServer(tree: TradeEnv[] | null | undefined, params: Record<string, string>): string | undefined {
+  const opts = serverOptions(tree)
+  if (!opts.length) return undefined
+  if (opts.length === 1) return opts[0].id
+  const names = [...new Set((tree || []).map(t => t.name).filter((n): n is string => !!n)), "Server", "Region"]
+  for (const n of names) {
+    const label = paramFor(n, params)
+    if (!label) continue
+    const hit = matchOption(params[label], opts.map(o => o.value))
+    if (hit) {
+      const same = opts.filter(o => o.value === hit)
+      if (same.length === 1) return same[0].id
+    }
+  }
+  const defaults = (tree || []).filter(t => t.isDefault && !t.childTradeEnvironments?.length)
+  return defaults.length === 1 ? String(defaults[0].id) : undefined
 }

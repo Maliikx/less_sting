@@ -51,6 +51,7 @@ function fakeDeps(over: Partial<EldoradoDeps> = {}) {
   const deps: EldoradoDeps = {
     library: async () => LIB,
     attributes: async () => RAID,
+    servers: async () => [],
     savedGame: async c => saved.get(c) || null,
     saveGame: async (c, g, by) => void (saved.set(c, g), log.push(`save ${c}=${g.gameId} ${by}`)),
     findByTitle: async () => null,
@@ -337,4 +338,25 @@ test("collage refused -> the offer still goes out with the 4 pictures, and says 
   assert.equal(r.status, "created")
   assert.equal(f.body()!.details.offerImages.length, 4)
   assert.ok(r.warnings!.some(w => /could not be uploaded/.test(w)))
+})
+
+test("Eldorado publish: a game with servers gets the matched server (tradeEnvironmentId); none matched -> not created", async () => {
+  const lol = JSON.parse(readFileSync("tests/fixtures/eldorado/library-17-lol.json", "utf8")).tradeEnvironments
+  let f = fakeDeps({ servers: async () => lol })
+  const [ok] = await publishToEldorado([{ ...ITEM, params: { ...ITEM.params, Server: "EU West" } }], SETTINGS, f.deps)
+  assert.equal(ok.status, "created")
+  assert.equal(f.body()!.augmentedGame.tradeEnvironmentId, "2", "Europe West")
+  f = fakeDeps({ servers: async () => lol })
+  const [bad] = await publishToEldorado([{ ...ITEM, params: { ...ITEM.params, Server: "Russia" } }], SETTINGS, f.deps)
+  assert.equal(bad.status, "failed")
+  assert.match(bad.error!, /Pick the Eldorado server/)
+  assert.ok(!f.log.includes("create+pause"))
+  // a server chosen on the page wins
+  f = fakeDeps({ servers: async () => lol })
+  const { prepareForEldorado } = await import("../lib/destinations/eldorado/destination")
+  const p = await prepareForEldorado({ ...ITEM, params: { Server: "Russia" } }, f.deps)
+  assert.ok(p.status === "ok" && p.servers!.length > 10 && p.tradeEnvironmentId === undefined)
+  const [picked] = await publishToEldorado([{ ...ITEM, params: { Server: "Russia" }, eldorado: { gameId: "73", attributes: (p as any).attributes, tradeEnvironmentId: "8" } }], SETTINGS, f.deps)
+  assert.equal(picked.status, "created")
+  assert.equal(f.body()!.augmentedGame.tradeEnvironmentId, "8")
 })

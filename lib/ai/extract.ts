@@ -1,4 +1,5 @@
 import type { FieldSpec } from "../gameFields"
+import { matchOption } from "../optionMatch"
 import type { AiClient } from "./provider"
 
 /**
@@ -90,7 +91,8 @@ export function validateFields(raw: unknown, wanted: FieldSpec[], sourceText: st
 
     let v: unknown = c.value
     if (spec.options?.length) {
-      const hit = spec.options.find(o => norm(o) === norm(String(v)))
+      // small naming differences are not a reason to drop the value ("EU West" = "Europe West"; lib/optionMatch.ts)
+      const hit = spec.options.find(o => norm(o) === norm(String(v))) ?? matchOption(String(v), spec.options)
       if (!hit) { rejected.push({ key, reason: `"${String(v)}" is not an allowed option` }); continue }
       v = spec.type === "array" ? [hit] : hit
     } else if (spec.type === "integer" || spec.type === "number") {

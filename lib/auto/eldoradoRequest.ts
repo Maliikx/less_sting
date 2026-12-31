@@ -47,7 +47,7 @@ export function parseEldoradoRequest(body: unknown): { error: string } | { items
 }
 
 function reviewedDetails(x: unknown): EldoradoItem["eldorado"] {
-  const e = x as { gameId?: unknown; attributes?: unknown } | undefined
+  const e = x as { gameId?: unknown; attributes?: unknown; tradeEnvironmentId?: unknown } | undefined
   if (!e || typeof e.gameId !== "string" || !Array.isArray(e.attributes)) return undefined
   const attributes = (e.attributes as Record<string, unknown>[]).slice(0, 60).flatMap((a): OfferAttribute[] => {
     if (typeof a?.id !== "string") return []
@@ -55,7 +55,7 @@ function reviewedDetails(x: unknown): EldoradoItem["eldorado"] {
     if (a.type === "Select" && Array.isArray(a.values)) return [{ id: a.id, type: "Select" as const, values: (a.values as unknown[]).map(String).slice(0, 50) }]
     return []
   })
-  return { gameId: e.gameId, attributes }
+  return { gameId: e.gameId, attributes, ...(typeof e.tradeEnvironmentId === "string" && e.tradeEnvironmentId ? { tradeEnvironmentId: e.tradeEnvironmentId.slice(0, 40) } : {}) }
 }
 
 /** Eldorado differs from GameBoost in two shared checks: no GameBoost game needed, imgur screenshots allowed (uploaded). */

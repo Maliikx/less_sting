@@ -117,3 +117,36 @@ test("failed publish: GameBoost's complaints are read per field; typed values ke
   assert.deepEqual(parseFieldInput("PC, PlayStation", ["PC"]), ["PC", "PlayStation"])
   assert.equal(parseFieldInput(" EUW ", "Europe"), "EUW")
 })
+
+test("user 2026-12-17: a draft already on GameBoost stays editable; the edits become one PATCH with only the changed fields", async () => {
+  const { gbFieldsOf, gameboostPatchOf, canUpdateGameBoost, actionTargets } = await import("../lib/auto/rows")
+  const { gameboostLane } = await import("../lib/auto/lanes")
+  assert.deepEqual(gbFieldsOf({ images: ["x"], accountData: {} }), ["image_urls", "account_data"])
+  const row = {
+    key: "k", link: "https://funpay.com/en/lots/offer?id=78914396", seller: "M", title: "Dota acc", description: "MMR 1232", images: ["https://i.postimg.cc/a/b.png"],
+    priceInput: "x1.8", priceEur: 56.12, status: "ready", game: { id: 1, slug: "dota-2", name: "Dota 2" }, flags: [], defaulted: [], removed: [], accountData: { mmr_count: 1232 },
+    result: { ref: "k", status: "created", offerId: 10612137, offerStatus: "draft", warning: "Created as draft but could not list it: At least one gallery image is required" },
+    gbChanges: ["image_urls", "account_data"],
+  } as unknown as ResultRow
+  assert.equal(canUpdateGameBoost(row), true)
+  assert.deepEqual(gameboostPatchOf(row), { image_urls: ["https://i.postimg.cc/a/b.png"], account_data: { mmr_count: 1232 } })
+  assert.match(String(gameboostPatchOf({ ...row, gbChanges: ["description"] } as ResultRow).description), /MMR 1232\n\n#M-78914396$/, "description keeps the seller tag")
+  assert.equal(gameboostPatchOf({ ...row, gbChanges: ["price"] } as ResultRow).price, 56.12, "the final rounded price")
+  assert.deepEqual(actionTargets([row], new Set(["k"])).gameboostUpdate.map(r => r.key), ["k"])
+  assert.match(gameboostLane(row).note!, /Update on GameBoost/)
+  assert.equal(canUpdateGameBoost({ ...row, gbChanges: undefined } as ResultRow), false)
+})
+
+test("live 2026-12-17: a web page given as the image (reddit post) is caught before publishing", async () => {
+  const { imagePageProblem } = await import("../lib/auto/imageLinks")
+  const { defaultImageProblem } = await import("../lib/auto/defaultImages")
+  assert.match(imagePageProblem("https://www.reddit.com/r/DotA2/comments/12tyyxa/introducing_the_new_733_dota_2_logo/")!, /web page, not a picture/)
+  assert.match(imagePageProblem("https://imgur.com/a/Zysq7eD")!, /web page/)
+  assert.match(imagePageProblem("https://postimg.cc/YGHwR0J6")!, /web page/)
+  for (const ok of ["https://i.imgur.com/abc.png", "https://i.postimg.cc/x/y.jpg", "https://sfunpay.com/s/offer/aa/bb/x.jpg", "https://cdn.example.com/pic.webp", "https://i.redd.it/abc"])
+    assert.equal(imagePageProblem(ok), null, ok)
+  assert.match(defaultImageProblem("https://www.reddit.com/r/DotA2/comments/12tyyxa/x/")!, /web page/)
+  const { parsePublishRequest } = await import("../lib/auto/publishRequest")
+  const r = parsePublishRequest({ items: [{ ref: "a", link: "https://funpay.com/en/lots/offer?id=78914396", seller: "M", title: "Dota acc", description: "d", images: ["https://www.reddit.com/r/DotA2/comments/x/"], priceInput: "10", game: { id: 1, slug: "dota-2", name: "Dota 2" } }], settings: { deliveryDuration: 1, deliveryUnit: "days" } })
+  assert.ok("error" in r && /no real picture/.test(r.error))
+})

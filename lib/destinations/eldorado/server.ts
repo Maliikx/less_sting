@@ -1,6 +1,6 @@
 import { EldoradoAuth, ELDORADO_BASE, eldoradoCredentials } from "./auth"
 import { EldoradoClient, OFFERS } from "./client"
-import { attributesUrl, LIBRARY_URL, type AttrSpec, type EldoradoGame, type LibraryGame } from "./library"
+import { attributesUrl, gameCategoryUrl, LIBRARY_URL, type TradeEnv, type AttrSpec, type EldoradoGame, type LibraryGame } from "./library"
 import { sameEldoradoTitle, type ImageCheck, type EldoradoDeps, type EldoradoItem, type EldoradoResult } from "./destination"
 import type { EldoradoImage } from "./offer"
 import { makeCollage } from "./collage"
@@ -16,7 +16,7 @@ const IMAGE_TYPES = /^image\/(jpeg|jpg|png|heic|heif)$/i
 const UA = { "user-agent": "Mozilla/5.0 (compatible; LessSting/1.0)" }
 
 // Per-instance read caches (an optimisation only: a cold instance just reads again).
-const cache = globalThis as unknown as { __eldLib?: { at: number; v: LibraryGame[] }; __eldAttr?: Map<string, { at: number; v: AttrSpec[] }> }
+const cache = globalThis as unknown as { __eldLib?: { at: number; v: LibraryGame[] }; __eldAttr?: Map<string, { at: number; v: AttrSpec[] }>; __eldServers?: Map<string, { at: number; v: TradeEnv[] }> }
 const FRESH_MS = 60 * 60_000
 
 async function getJson(url: string) {
@@ -77,7 +77,7 @@ export async function checkImage(url: string): Promise<ImageCheck> {
 }
 
 /** Public library + details and the remembered game picks: no Eldorado login needed (used by Prepare). */
-export function eldoradoLibraryDeps(): Pick<EldoradoDeps, "library" | "attributes" | "savedGame" | "saveGame"> {
+export function eldoradoLibraryDeps(): Pick<EldoradoDeps, "library" | "attributes" | "servers" | "savedGame" | "saveGame"> {
   const store = getStateStore()
   const key = (cat: string) => `gamemap:eldorado:${cat}`
   return {
@@ -92,6 +92,14 @@ export function eldoradoLibraryDeps(): Pick<EldoradoDeps, "library" | "attribute
       const hit = m.get(gameId)
       if (hit && Date.now() - hit.at < FRESH_MS) return hit.v
       const v = (await getJson(attributesUrl(gameId))) as AttrSpec[]
+      m.set(gameId, { at: Date.now(), v })
+      return v
+    },
+    async servers(gameId) {
+      const m = (cache.__eldServers ||= new Map())
+      const hit = m.get(gameId)
+      if (hit && Date.now() - hit.at < FRESH_MS) return hit.v
+      const v = (((await getJson(gameCategoryUrl(gameId))) as { tradeEnvironments?: TradeEnv[] | null }).tradeEnvironments || []) as TradeEnv[]
       m.set(gameId, { at: Date.now(), v })
       return v
     },

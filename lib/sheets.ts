@@ -1,4 +1,5 @@
 import { google } from "googleapis"
+import { sheetsRetryConfig } from "./sheetsRetry"
 
 /**
  * One place for everything Google Sheets.
@@ -51,7 +52,8 @@ const auth = new google.auth.JWT({
   scopes: ["https://www.googleapis.com/auth/spreadsheets"],
 })
 
-export const sheets = google.sheets({ version: "v4", auth })
+// A per-minute quota error (429) is waited out and retried (lib/sheetsRetry.ts) instead of failing the batch.
+export const sheets = google.sheets({ version: "v4", auth, retryConfig: sheetsRetryConfig } as Parameters<typeof google.sheets>[0])
 
 const spreadsheetId = () => process.env.GOOGLE_SHEET_ID
 
