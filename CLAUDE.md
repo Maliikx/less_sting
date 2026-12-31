@@ -159,7 +159,18 @@ duplicate-title check), signed session cookie, `proxy.ts` auth for all `/api` ro
   `data-factors[0]` is the seller's own price (~7% lower), kept as `sellerPrice` for information only.
   The `/` form's link preview uses the same USD price for FunPay links (user OK'd this change to `/`; images there unchanged).
 - Dead offer = HTTP 404 with heading "Offer not found". Only the status/heading counts, never the description text.
-  KNOWN ISSUE: `/manage` dead-link check (`checkSource`) still matches "offer not found" anywhere in the page text (not fixed: `/manage` rule).
+  /manage REWORKED (user 2026-12-31: the link check "fails to most offers"; add bulk select / remove / draft with status
+  and date filters): the old check prepared everything in ONE 60 s request (all GameBoost offers + the sheet) and opened
+  30 links per call 6 at a time with a full page download; it also matched "offer not found" anywhere in the text.
+  Now: /manage loads ALL offers of the chosen statuses (GET /api/gameboost/offers?perPage=100, sheet read cached 30 s,
+  sheet join by GB id / external id / else a UNIQUE title: lib/manage/offers.ts sheetIndex) and filters in the page
+  (status chips, created-from/to dates, seller, FunPay-link result, text; filterOffers). Bulk: tick / select all shown /
+  select not found -> List (drafts), Move to draft (listed), Delete (editable, no orders), each behind a confirmation box
+  (bulkTargets). "Check FunPay links" works on the ticked offers or all shown: POST /api/gameboost/check-links
+  {action:"check"} 20 per call, 4 at a time (lib/manage/linkCheck.ts: canonical FunPay /en/ page; dead only on 404/410 or
+  the "Offer not found" HEADING; an open page is not downloaded; 403/429/5xx/timeout retried after 2 s and 5 s, never dead;
+  the page pauses 8 s when FunPay slows down); then a second pass re-checks unopened links and CONFIRMS each dead one.
+  Checked live from the container: 18 real links in ~1.3 s, same answers as before (5 dead).
 - `npm run probe:funpay` works again; `npx tsx scripts/parser-report.ts [dir]` measures the parser on saved pages offline.
 
 ## Batch listing UI (plan step 4, decided with the user)
