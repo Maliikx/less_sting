@@ -252,6 +252,17 @@ duplicate-title check), signed session cookie, `proxy.ts` auth for all `/api` ro
 - FunPay params -> GameBoost fields without AI (`fieldsFromParams`): labels match by subject words ("Email linking" ~
   email_not_linked), negative field names flip yes/no ("Email linked" -> email_not_linked = No), "Any platform" -> all options of a
   multi-choice field or an any/all/cross option; never a guess when two labels match. Checked on real offer 69446008 (Genshin).
+- OPTION NAMES (user 2026-12-17: "EU West" must always be "Europe West", and the AI must not fail on such small naming
+  differences): ONE matcher, lib/optionMatch.ts matchOption, used for GameBoost fields from FunPay (fieldsFromParams,
+  shapeAccountData), the AI's answers (ai/extract validateFields: a near-name is mapped, not rejected), Eldorado list details
+  and Eldorado servers. Steps, each must give exactly ONE option (two = no guess): same text; same words after short forms
+  (WORD_ABBREVIATIONS: eu=europe, euw, eune, na, oce, lan, las, br, tr, jp, kr, me...; "&"/"and"/"server" ignored); option
+  starts with the value; value words inside the option; option words inside the value. VALUE_SYNONYMS for whole values.
+  Checked against FunPay's LoL server filter (EU Nordic & East, EU West, Japan, LAN, LAS, North America, Russia, Turkey).
+- ELDORADO SERVERS (found 2026-12-17): some games' servers are not details but "trade environments": GET
+  /api/library/{gameId}/Account -> tradeEnvironments (LoL: Europe West id 2, Europe Nordic & East 1, ... no Russia). The offer
+  sends the lowest chosen one as augmentedGame.tradeEnvironmentId. library.ts serverOptions/matchServer (FunPay "Server" ->
+  matchOption); prepare shows a required Server picker in the yellow panel when unmatched; publish refuses without a server.
 - Option VALUES with other names (user 2026-12-13): prepare.ts VALUE_SYNONYMS + optionForValue. Genshin "Main character":
   FunPay "Iter" (Итэр; checked on FunPay's Genshin filter: Iter / Lumine) = GameBoost "Aether (male)", "Lumine" = "Lumine
   (female)"; an option also matches when its words START with the value ("Lumine" -> "Lumine(female)"), only if unique.

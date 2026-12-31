@@ -70,7 +70,7 @@ export function eldoradoItemOf(row: ResultRow) {
     params: row.params || {},
     category: row.category,
     categoryId: row.categoryId,
-    eldorado: row.eldoradoPrep?.status === "ok" ? { gameId: row.eldoradoPrep.game.gameId, attributes: row.eldoradoPrep.attributes } : undefined,
+    eldorado: row.eldoradoPrep?.status === "ok" ? { gameId: row.eldoradoPrep.game.gameId, attributes: row.eldoradoPrep.attributes, tradeEnvironmentId: row.eldoradoPrep.tradeEnvironmentId } : undefined,
   }
 }
 

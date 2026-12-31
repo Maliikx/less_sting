@@ -16,6 +16,7 @@ export function eldoradoChecks(
   else if (p.status !== "ok") out.push({ level: "error", message: p.message })
   else {
     for (const e of validateAttributes(p.specs, p.attributes)) out.push({ level: "error", message: `Game details: ${e}` })
+    if (p.servers?.length && !p.servers.some(s => s.id === p.tradeEnvironmentId)) out.push({ level: "error", message: "Pick the Eldorado server (the FunPay server could not be matched)" })
     if (p.defaulted.length) out.push({ level: "warn", message: `Not on the FunPay page, set to the lowest value: ${p.defaulted.join(", ")}` })
   }
   if (row.title.trim().length > ELDORADO_LIMITS.title) out.push({ level: "warn", message: `Title is ${row.title.trim().length} characters: shortened to ${ELDORADO_LIMITS.title} on Eldorado` })

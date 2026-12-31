@@ -898,6 +898,18 @@ function EldoradoDetails({ row, onEdit, delivery }: { row: ResultRow; onEdit: (p
           {checks.map((c, i) => <li key={i} className={c.level === "error" ? "text-red-300" : c.level === "warn" ? "text-yellow-300" : "text-neutral-400"}>{c.level === "error" ? "⛔" : c.level === "warn" ? "⚠" : "ℹ"} {c.message}</li>)}
         </ul>
       )}
+      {p?.status === "ok" && !!p.servers?.length && (
+        <label className={`flex flex-wrap items-center gap-2 rounded px-1 ${p.servers.some(x => x.id === p.tradeEnvironmentId) ? "" : "bg-red-900/70 ring-1 ring-red-500"}`}>
+          <span className="min-w-[160px]">Server<span className="text-red-300">*</span></span>
+          {locked ? <span>{p.servers.find(x => x.id === p.tradeEnvironmentId)?.label || "—"}</span> : (
+            <select className="max-w-60 rounded bg-yellow-100 px-1 py-0.5 text-neutral-900" value={p.tradeEnvironmentId || ""} onChange={e => onEdit({ eldoradoPrep: { ...p, tradeEnvironmentId: e.target.value } })}>
+              <option value="" disabled>choose…</option>
+              {p.servers.map(x => <option key={x.id} value={x.id}>{x.label}</option>)}
+            </select>
+          )}
+          {!locked && row.params?.Server && <span className="text-neutral-400">FunPay: {row.params.Server}</span>}
+        </label>
+      )}
       {p?.status === "ok" && (
         <ul className="space-y-1">
           {p.specs.map(s => {

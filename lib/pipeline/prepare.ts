@@ -8,6 +8,7 @@ import { canonicalIdOf } from "../sources/index"
 import { IMGUR_MESSAGE } from "../auto/messages"
 import { roundPrice, roundingMessage } from "../auto/pricing"
 import type { SourceOffer } from "../sources/types"
+import { matchOption } from "../optionMatch"
 
 /**
  * link + price + seller code  ->  a ready-to-review listing.
@@ -135,28 +136,9 @@ const UNKNOWN_OPT = /^(?:unknown|other|none|n\/a|-)$/i
  * Fill fields from FunPay's own label/value pairs ("Rank: Gold", "Email linking: Email linked", "Platform: Any platform").
  * Rules only, no AI; anything unclear is left empty (then AI, then lowest value + flag).
  */
-/**
- * FunPay values that mean another option name on the marketplace (user 2026-12-03, Genshin "Main character": FunPay
- * "Iter" (Итэр) = GameBoost "Aether (male)", "Lumine" = "Lumine (female)"). Keys and values lower case; add more here.
- */
-export const VALUE_SYNONYMS: Record<string, string> = {
-  iter: "aether", "итэр": "aether", "итер": "aether", "люмин": "lumine",
-}
-
-/**
- * The ONE option this value names: same text, or the option's words start with the value's words
- * ("Lumine" -> "Lumine (female)"), after VALUE_SYNONYMS ("Iter" -> "Aether (male)"). Never a guess between two.
- */
-export function optionForValue(raw: string, opts: string[]): string | undefined {
-  // punctuation counts as a space here, so "Aether(male)" and "Aether (male)" both start with the word "aether"
-  const words = (x: string) => String(x).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()
-  const v = words(VALUE_SYNONYMS[nrm(raw)] ?? raw)
-  if (!v) return undefined
-  const exact = opts.filter(o => words(o) === v)
-  if (exact.length === 1) return exact[0]
-  const starts = opts.filter(o => words(o).startsWith(`${v} `))
-  return starts.length === 1 ? starts[0] : undefined
-}
+/** Option values with other names / short forms: lib/optionMatch.ts (kept here for the existing imports). */
+export { VALUE_SYNONYMS } from "../optionMatch"
+export const optionForValue = (raw: string, opts: string[]) => matchOption(raw, opts)
 
 export function fieldsFromParams(specs: FieldSpec[], params: Record<string, string>): Record<string, unknown> {
   const out: Record<string, unknown> = {}
@@ -208,7 +190,7 @@ export function shapeAccountData(specs: FieldSpec[], values: Record<string, unkn
     if (spec?.type === "array" && !Array.isArray(v)) {
       if (v === undefined || v === null || v === "") continue
       const item = String(v)
-      const opt = spec.options?.find(o => nrm(o) === nrm(item)) ?? spec.options?.find(o => nrm(item).includes(nrm(o)))
+      const opt = (spec.options && matchOption(item, spec.options)) ?? spec.options?.find(o => nrm(item).includes(nrm(o)))
       if (spec.options?.length && !opt) continue // not an allowed value: leave it out rather than send something invalid
       out[k] = [opt ?? item]
     } else out[k] = v
