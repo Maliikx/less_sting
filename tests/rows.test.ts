@@ -168,3 +168,10 @@ test("live 2027-01-01: created on GameBoost but the sheet write failed -> the re
   assert.equal(gameboostLane(row).tone, "alert")
   assert.equal(needsSheetRow({ ...row, result: { ...r, sheetMissing: false } } as ResultRow), false)
 })
+
+test("live 2027-01-01: a Google Play store page as the (default) image is flagged, like reddit", async () => {
+  const { imagePageProblem } = await import("../lib/auto/imageLinks")
+  assert.match(imagePageProblem("https://play.google.com/store/apps/details?id=com.supercell.clashofclans")!, /web page/)
+  assert.match(imagePageProblem("https://apps.apple.com/us/app/clash-of-clans/id529479190")!, /web page/)
+  assert.equal(imagePageProblem("https://i.postimg.cc/abc/coc.png"), null)
+})
