@@ -226,9 +226,10 @@ duplicate-title check), signed session cookie, `proxy.ts` auth for all `/api` ro
   youtube, steam...) in the review, at publish (server) and when saving a default image (also refused if the link answers
   text/html).
 - LIVE 2027-01-01: Dota 2 offers #11677332/#11677335/#11677338/#11677340 were created + listed on GameBoost, but the sheet write
-  failed ("created on GameBoost but NOT written to the sheet"); the real Google reason was thrown away. Likely cause: the tab
-  ran out of rows (values.update below the grid's last row = "exceeds grid limits"; nothing added rows). Now writeRowsAt calls
-  ensureRows (adds >= 500 rows when needed); POST /api/offers' answer carries the Google reason; the row shows it
+  failed ("created on GameBoost but NOT written to the sheet"); the real Google reason was thrown away. The user says the tab
+  has free rows, so the likely cause is Google's ~60 WRITES/minute quota: the AI client wrote its token count to LS_STATE after
+  EVERY AI call (busy Dota batch). Now the count is written at most once a minute per instance (cooldowns still at once;
+  provider.ts persist(e, "count")). Also writeRowsAt calls ensureRows (adds >= 500 rows if a write would go past the last row); POST /api/offers' answer carries the Google reason; the row shows it
   (sheetReason) with result.sheetMissing, and a red "Write to sheet" button in the blue box re-sends those rows through
   /api/auto/publish (findExisting finds them on GameBoost by title -> only the sheet row is added; "duplicate" = already in
   the sheet). Quota (429) is also possible; the reason now says which.
