@@ -238,7 +238,7 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           error: published.length
-            ? `Created ${published.length} offer(s) on GameBoost (ids ${published.map(p => p.id).join(", ")}) but could NOT write them to the sheet. Do not resubmit - add them to the sheet by hand or use Manage offers.`
+            ? `Created ${published.length} offer(s) on GameBoost (ids ${published.map(p => p.id).join(", ")}) but could NOT write them to the sheet. Do not resubmit - add them to the sheet by hand or use Manage offers. ${sheetErrorMessage(err)}`
             : sheetErrorMessage(err),
           published,
           failed,

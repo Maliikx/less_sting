@@ -114,6 +114,25 @@ function ensureColumns() {
   return columnsReady
 }
 
+/**
+ * A sheet tab has a fixed number of rows. Writing below the last one fails ("exceeds grid limits"): live 2027-01-01, offers
+ * were created on GameBoost but their rows could not be written. Add rows (at least 500 at a time) before writing there.
+ */
+export async function ensureRows(lastRow: number) {
+  const meta = await sheets.spreadsheets.get({ spreadsheetId: spreadsheetId(), fields: "sheets.properties(sheetId,title,gridProperties(rowCount))" })
+  const tab = process.env.GOOGLE_SHEET_TAB?.trim()
+  const all = meta.data.sheets || []
+  const sheet = tab ? all.find(x => x.properties?.title === tab) : all[0]
+  const have = sheet?.properties?.gridProperties?.rowCount
+  if (!sheet?.properties || !have || lastRow <= have) return
+  const add = Math.max(500, lastRow - have)
+  await sheets.spreadsheets.batchUpdate({
+    spreadsheetId: spreadsheetId(),
+    requestBody: { requests: [{ appendDimension: { sheetId: sheet.properties.sheetId, dimension: "ROWS", length: add } }] },
+  })
+  console.log(`Sheet "${sheet.properties.title}": added ${add} empty row(s) at the bottom (it had ${have})`)
+}
+
 /** Turn a Google API error into a message an employee/admin can act on. */
 export function sheetErrorMessage(err: unknown): string {
   const d = googleErrorDetails(err) as { error?: { message?: string } | string; error_description?: string } | string | undefined
@@ -129,6 +148,8 @@ export function sheetErrorMessage(err: unknown): string {
   if (m.includes("missing in .env")) hint = ""
   else if (m.includes("requested entity was not found")) hint = "GOOGLE_SHEET_ID is wrong (copy it from the sheet URL between /d/ and /edit)."
   else if (m.includes("permission")) hint = `Share the sheet (Editor) with ${process.env.GOOGLE_CLIENT_EMAIL}.`
+  else if (m.includes("exceeds grid limits")) hint = "The sheet tab is out of rows; the app now adds rows by itself (press Write to sheet / try again)."
+  else if (m.includes("quota exceeded")) hint = "Google's per-minute limit: wait a minute and try again."
   else if (m.includes("unable to parse range")) hint = "GOOGLE_SHEET_TAB doesn't match a tab name - fix it or remove it."
   else if (m.includes("invalid_grant") || m.includes("decoder") || m.includes("private key") || m.includes("no key") || m.includes("pem"))
     hint = 'GOOGLE_PRIVATE_KEY or GOOGLE_CLIENT_EMAIL is wrong. Paste the key in double quotes on one line with \\n, exactly as in the JSON key file.'
@@ -202,6 +223,7 @@ export async function writeRowsAt(nextRow: number, rows: (string | number)[][]) 
   if (!rows.length) return
   await ensureColumns()
   const lastRow = nextRow + rows.length - 1
+  await ensureRows(lastRow)
   await sheets.spreadsheets.values.update({
     spreadsheetId: spreadsheetId(),
     range: r(`A${nextRow}:${LAST_COL}${lastRow}`),

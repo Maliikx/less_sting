@@ -84,7 +84,8 @@ export function mapAnswer(items: PublishItem[], status: number, a: Answer): Publ
     if (p) {
       return {
         ref: it.ref, status: "created", offerId: p.id, offerStatus: p.status,
-        warning: [p.warning, sheetProblem && "created on GameBoost but NOT written to the sheet - do not publish again"].filter(Boolean).join("; ") || undefined,
+        warning: [p.warning, sheetProblem && `created on GameBoost but NOT written to the sheet (${sheetReason(sheetProblem)}). Press "Write to sheet": it is not created again`].filter(Boolean).join("; ") || undefined,
+        ...(sheetProblem ? { sheetMissing: true } : {}),
       }
     }
     const f = take(fail, t)
@@ -99,6 +100,12 @@ export function mapAnswer(items: PublishItem[], status: number, a: Answer): Publ
     }
     return { ref: it.ref, status: "failed", error: a.error || `No result from the publish step (HTTP ${status})` }
   })
+}
+
+/** The Google reason inside POST /api/offers' "could NOT write them to the sheet" answer, short. */
+export function sheetReason(error: string): string {
+  const m = error.match(/Google Sheet error:\s*([^>]+?)(?:\s*->|$)/)
+  return (m ? m[1] : error.replace(/^Created .*?could NOT write them to the sheet\.?\s*/i, "")).trim().slice(0, 160) || "unknown sheet error"
 }
 
 /** An offer that is already on GameBoost (e.g. created by a publish that timed out before writing the sheet). */
@@ -156,6 +163,7 @@ export function gameboostDestination(callOffersApi: OffersApiCall, opts: GameBoo
           out.push({
             ref: item.ref, status: "created", offerId: offer.id, offerStatus: offer.status,
             warning: logError || "was already on GameBoost (an earlier publish was interrupted); not created again, sheet row added",
+            ...(logError ? { sheetMissing: true } : {}),
           })
         }
       }
