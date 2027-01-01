@@ -188,6 +188,9 @@ duplicate-title check), signed session cookie, `proxy.ts` auth for all `/api` ro
 - Offers with no images: the user sets a DEFAULT IMAGE per GameBoost game once (link, not imgur), stored in the sheet's own tab
   `DEFAULT_IMG` (GAME_ID | GAME_NAME | IMAGE_URL | UPDATED_AT; env DEFAULT_IMG_TAB; same own-tab guard as LS_STATE, `lib/state/ownTab.ts`).
   Later offers of that game without images use it automatically (warn flag `default_image`, sheet NOTE "default image").
+  USER 2027-01-01: tab "Default images" (/images, app/images) lists every game's default image with a preview, flags
+  bad ones (web-page link such as a Google Play page, imgur, picture that does not load) and saves/replaces them through
+  /api/auto/default-image (same server checks), so nobody opens the sheet. No delete (the store has none).
 - Speed: page reads START >= 1.5 s apart (shared gate) but up to 3 offers are in flight, so AI calls overlap the next read; 8 offers
   per prepare call; game field specs cached in LS_STATE for 24 h; publish sends 5 per call; existing-offer lookups run in parallel.
 - One compact table to review (status, cleaned title, price, images, game; badges for defaulted fields / removed text), details expand
@@ -225,6 +228,14 @@ duplicate-title check), signed session cookie, `proxy.ts` auth for all `/api` ro
   gallery image is required"). lib/auto/imageLinks.ts imagePageProblem flags page links (reddit, imgur.com/a, postimg.cc,
   youtube, steam...) in the review, at publish (server) and when saving a default image (also refused if the link answers
   text/html).
+- LIVE 2027-01-01: Dota 2 offers #11677332/#11677335/#11677338/#11677340 were created + listed on GameBoost, but the sheet write
+  failed ("created on GameBoost but NOT written to the sheet"); the real Google reason was thrown away. The user says the tab
+  has free rows, so the likely cause is Google's ~60 WRITES/minute quota: the AI client wrote its token count to LS_STATE after
+  EVERY AI call (busy Dota batch). Now the count is written at most once a minute per instance (cooldowns still at once;
+  provider.ts persist(e, "count")). Also writeRowsAt calls ensureRows (adds >= 500 rows if a write would go past the last row); POST /api/offers' answer carries the Google reason; the row shows it
+  (sheetReason) with result.sheetMissing, and a red "Write to sheet" button in the blue box re-sends those rows through
+  /api/auto/publish (findExisting finds them on GameBoost by title -> only the sheet row is added; "duplicate" = already in
+  the sheet). Quota (429) is also possible; the reason now says which.
 - Publishing 20 offers in one request hit Vercel's time limit (HTTP 504). POST /api/offers writes the sheet only AFTER all creates,
   so a timeout can leave offers on GameBoost with no sheet row. Fix: the page publishes 3 offers per request (maxDuration 300), and
   /api/auto/publish first looks each title up on GameBoost: if it already exists it is NOT created again and its missing sheet row

@@ -74,3 +74,23 @@ test("notices: one toast per model that ran out (once), and one when ALL are out
   const short = aiLimitNotices([{ entry: "groq:m", tokensToday: 1, cooldownSeconds: 7, limit: "minute" }, { entry: "groq:n", tokensToday: 1, cooldownSeconds: 0 }], new Set(), day)
   assert.equal(short.length, 0, "a few seconds of per-minute limit is not worth a toast")
 })
+
+test("live 2027-01-01: the AI token count is written to the sheet at most once a minute (Google's write quota); cooldowns at once", async () => {
+  const writes: string[] = []
+  const store = new MemoryStateStore()
+  const orig = store.set.bind(store)
+  store.set = async (k, v, o) => { writes.push(k); return orig(k, v, o) }
+  let t = 1_000_000
+  const ok: FetchLike = async () => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify({ choices: [{ message: { content: "{\"a\":1}" } }], usage: { total_tokens: 100 } }) })
+  const chain: ProviderEntry[] = [{ provider: "groq", model: "m", baseUrl: "http://groq", apiKey: "k" }]
+  const ai = new AiClient(chain, { store, now: () => t, fetch: ok })
+  for (let i = 0; i < 20; i++) { await ai.chatJson("s", "u"); t += 1000 }
+  assert.equal(writes.length, 1, "20 AI calls in 20 s = 1 write")
+  t += 60_000
+  await ai.chatJson("s", "u")
+  assert.equal(writes.length, 2)
+  const limited: FetchLike = async () => ({ ok: false, status: 429, headers: { get: () => null }, text: async () => "rate limit reached: tokens per minute, please try again in 10s" })
+  const ai2 = new AiClient(chain, { store, now: () => t, fetch: limited })
+  await ai2.chatJson("s", "u").catch(() => {})
+  assert.equal(writes.length, 3, "a cooldown is written at once")
+})

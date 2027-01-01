@@ -150,3 +150,28 @@ test("live 2026-12-17: a web page given as the image (reddit post) is caught bef
   const r = parsePublishRequest({ items: [{ ref: "a", link: "https://funpay.com/en/lots/offer?id=78914396", seller: "M", title: "Dota acc", description: "d", images: ["https://www.reddit.com/r/DotA2/comments/x/"], priceInput: "10", game: { id: 1, slug: "dota-2", name: "Dota 2" } }], settings: { deliveryDuration: 1, deliveryUnit: "days" } })
   assert.ok("error" in r && /no real picture/.test(r.error))
 })
+
+test("live 2027-01-01: created on GameBoost but the sheet write failed -> the reason is shown and 'Write to sheet' can add the row", async () => {
+  const { mapAnswer, sheetReason } = await import("../lib/destinations/gameboost")
+  const { needsSheetRow, actionTargets } = await import("../lib/auto/rows")
+  const { gameboostLane } = await import("../lib/auto/lanes")
+  const err = "Created 1 offer(s) on GameBoost (ids 11677332) but could NOT write them to the sheet. Do not resubmit - add them to the sheet by hand or use Manage offers. Google Sheet error: Range ('Sheet1'!A2001:L2001) exceeds grid limits. Max rows: 2000, max columns: 12 -> The sheet tab is out of rows"
+  assert.match(sheetReason(err), /exceeds grid limits/)
+  const item = { ref: "k", link: "https://funpay.com/lots/offer?id=1", seller: "M", title: "Dota acc", description: "d", images: [], priceInput: "10", accountData: {}, defaulted: [], game: { id: 1, slug: "dota-2", name: "Dota 2" } }
+  const [r] = mapAnswer([item], 500, { error: err, published: [{ title: "dota acc", id: 11677332, status: "listed" }] })
+  assert.equal(r.status, "created")
+  assert.equal(r.sheetMissing, true)
+  assert.match(r.warning!, /exceeds grid limits.*Write to sheet/)
+  const row = { key: "k", status: "ready", flags: [], result: r } as unknown as ResultRow
+  assert.equal(needsSheetRow(row), true)
+  assert.deepEqual(actionTargets([row], new Set(["k"])).sheetFix.map(x => x.key), ["k"])
+  assert.equal(gameboostLane(row).tone, "alert")
+  assert.equal(needsSheetRow({ ...row, result: { ...r, sheetMissing: false } } as ResultRow), false)
+})
+
+test("live 2027-01-01: a Google Play store page as the (default) image is flagged, like reddit", async () => {
+  const { imagePageProblem } = await import("../lib/auto/imageLinks")
+  assert.match(imagePageProblem("https://play.google.com/store/apps/details?id=com.supercell.clashofclans")!, /web page/)
+  assert.match(imagePageProblem("https://apps.apple.com/us/app/clash-of-clans/id529479190")!, /web page/)
+  assert.equal(imagePageProblem("https://i.postimg.cc/abc/coc.png"), null)
+})

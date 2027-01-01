@@ -130,8 +130,21 @@ export class AiClient {
     }
   }
 
-  private async persist(e: ProviderEntry) {
+  /** When each entry's token count was last written to the shared store. */
+  private lastCountWrite = new Map<string, number>()
+
+  /**
+   * Save this entry's state to the shared store. Cooldowns are written at once (rare and important); the daily TOKEN COUNT
+   * at most every 60 s per instance: writing it after every AI call used up Google's ~60 writes/minute during big batches,
+   * and then the offers' own sheet rows could not be written (live 2027-01-01). The count is an estimate anyway.
+   */
+  private async persist(e: ProviderEntry, kind: "cooldown" | "count" = "cooldown") {
     if (!this.opts.store) return
+    if (kind === "count") {
+      const last = this.lastCountWrite.get(this.key(e)) ?? 0
+      if (this.now() - last < 60_000) return
+    }
+    this.lastCountWrite.set(this.key(e), this.now())
     try {
       await this.opts.store.set(this.storeKey(e), this.st(e))
     } catch (err) {
@@ -226,7 +239,7 @@ export class AiClient {
           const data = JSON.parse(body) as { choices?: { message?: { content?: string } }[]; usage?: { total_tokens?: number } }
           const text = data.choices?.[0]?.message?.content ?? ""
           s.tokensToday += data.usage?.total_tokens ?? Math.ceil((system.length + user.length + text.length) / 4)
-          await this.persist(e)
+          await this.persist(e, "count")
           try {
             return { json: parseJsonLoose(text), text, used: this.key(e), tokens: data.usage?.total_tokens ?? 0 }
           } catch {

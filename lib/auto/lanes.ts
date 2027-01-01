@@ -25,6 +25,7 @@ export function gameboostLane(r: ResultRow): Lane {
   if (res?.status === "created") {
     const listed = res.offerStatus === "listed"
     const id = res.offerId ? `#${res.offerId}` : undefined
+    if (res.sheetMissing) return { label: listed ? "listed" : "draft", tone: "alert", id, note: res.warning || "Not in the sheet yet: press Write to sheet", game }
     if (r.gbChanges?.length) return { label: listed ? "listed" : "draft", tone: "check", id, note: `Edited (${r.gbChanges.join(", ")}): press "Update on GameBoost" to send the changes`, game }
     return { label: listed ? "listed" : "draft", tone: res.warning ? "check" : "done", id, note: res.warning || (listed ? "On sale" : "Hidden draft"), game }
   }

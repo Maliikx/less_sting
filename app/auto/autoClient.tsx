@@ -13,7 +13,7 @@ import { EMPLOYEES } from "@/lib/employees"
 import { eldoradoItemOf, revalidate, toPublishItem, type ReviewRow } from "@/lib/auto/review"
 import {
   actionTargets, badFieldsOf, canPublishRow, isSelectable, newRow, parseFieldInput, pruneSelection, rowProblem, rowsFromPaste, rowsToPrepare,
-  selectAll, selectCreated, selectReady, publishTargets, eldoradoImages, gbFieldsOf, gameboostPatchOf, imgurAcceptedByEldorado, defaultForImgurPatch, type InputRow, type ResultRow, type Sites,
+  selectAll, selectCreated, selectReady, publishTargets, eldoradoImages, needsSheetRow, gbFieldsOf, gameboostPatchOf, imgurAcceptedByEldorado, defaultForImgurPatch, type InputRow, type ResultRow, type Sites,
 } from "@/lib/auto/rows"
 import { diffWords, titleChanged } from "@/lib/auto/diff"
 import { defaultImageProblem } from "@/lib/auto/defaultImages"
@@ -481,6 +481,50 @@ export default function AutoClient() {
     }
   }
 
+  /**
+   * Offers created on GameBoost whose sheet row could not be written: send them through the normal publish again. The server
+   * finds each one on GameBoost by title and only adds the missing sheet row (never creates it twice); if the title is in the
+   * sheet by now, it says "duplicate", which here means the row is there.
+   */
+  async function writeToSheet(list: ResultRow[]) {
+    if (!list.length) return
+    setError(null)
+    setNotice(null)
+    setBusy({ what: "Writing to the sheet", done: 0, total: list.length })
+    let ok = 0
+    try {
+      for (let i = 0; i < list.length; i += PUBLISH_CHUNK) {
+        const chunk = list.slice(i, i + PUBLISH_CHUNK)
+        const data = await postJson<{ results: PublishResult[] }>("/api/auto/publish", {
+          items: chunk.map(r => toPublishItem(r)),
+          settings: {
+            listNow: settings.listNow, deliveryDuration: Number(settings.deliveryDuration), deliveryUnit: settings.deliveryUnit,
+            defaultDescription: settings.defaultDescription || undefined, deliveryInstructions: settings.deliveryInstructions || undefined, credentialsTemplate: settings.credentialsTemplate,
+          },
+        })
+        const byRef = new Map(data.results.map(x => [x.ref, x]))
+        ok += data.results.filter(x => x.status === "duplicate" || (x.status === "created" && !x.sheetMissing)).length
+        updateRows(prev =>
+          prev.map(r => {
+            const x = byRef.get(r.key)
+            if (!x) return r
+            if (x.status === "duplicate" || (x.status === "created" && !x.sheetMissing)) {
+              return { ...r, result: { ...r.result!, sheetMissing: false, warning: x.status === "duplicate" ? "in the sheet" : "sheet row added (not created again)" } }
+            }
+            return { ...r, result: { ...r.result!, warning: x.error || x.warning || r.result!.warning } }
+          })
+        )
+        setBusy({ what: "Writing to the sheet", done: Math.min(list.length, i + chunk.length), total: list.length })
+      }
+      setNotice(`${ok} of ${list.length} sheet row(s) written.`)
+      void refreshToday(settings.seller)
+    } catch (e) {
+      setError(`Write to sheet: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setBusy(null)
+    }
+  }
+
   /** Send the edits made to offers already on GameBoost (one PATCH per offer, only the changed fields), after a confirmation. */
   async function updateOnGameBoost(list: ResultRow[]) {
     if (!list.length) return
@@ -770,6 +814,12 @@ export default function AutoClient() {
                 {selectCreated(rows).size > 0 && (
                   <span className="flex flex-wrap items-center gap-1 rounded border border-sky-600/70 px-1.5 py-1">
                     <span className="font-semibold text-sky-400">GameBoost:</span>
+                    {rows.some(needsSheetRow) && (
+                      <Button size="sm" onClick={() => writeToSheet(targets.sheetFix)} disabled={!!busy || !targets.sheetFix.length} className="bg-red-600 hover:bg-red-500"
+                        title="These offers are on GameBoost but not in the sheet: add their sheet rows (they are found on GameBoost and NOT created again)">
+                        Write to sheet ({targets.sheetFix.length})
+                      </Button>
+                    )}
                     <Button size="sm" onClick={() => updateOnGameBoost(targets.gameboostUpdate)} disabled={!!busy || !targets.gameboostUpdate.length} className="bg-sky-600 hover:bg-sky-500"
                       title="Send the edits you made to offers already on GameBoost">Update on GameBoost ({targets.gameboostUpdate.length})</Button>
                     <Button size="sm" onClick={() => setVisibility(targets.listNow, "list")} disabled={!!busy || !targets.listNow.length} className="bg-emerald-600 hover:bg-emerald-500">List now ({targets.listNow.length})</Button>

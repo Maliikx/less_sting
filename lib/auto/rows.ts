@@ -69,6 +69,8 @@ export function gbFieldsOf(patch: Partial<ResultRow>): GbField[] {
   if ("accountData" in patch) out.push("account_data")
   return out
 }
+/** Created on GameBoost, but its sheet row is missing: "Write to sheet" sends it again (found on GameBoost, row added, not created twice). */
+export const needsSheetRow = (r: ResultRow) => created(r) && !!r.result?.sheetMissing
 /** Created on GameBoost (draft or listed) with edits not sent yet. */
 export const canUpdateGameBoost = (r: ResultRow) => created(r) && !!r.gbChanges?.length
 /** The PATCH body for those edits: description with the seller tag (as at creation), the final rounded price. */
@@ -173,6 +175,7 @@ export function actionTargets(rows: ResultRow[], selected: Set<string>) {
     unlist: sel.filter(isListed),
     remove: sel.filter(created),
     gameboostUpdate: sel.filter(canUpdateGameBoost),
+    sheetFix: sel.filter(needsSheetRow),
     eldoradoList: sel.filter(eldoradoDraft),
     eldoradoPause: sel.filter(eldoradoOnSale),
   }

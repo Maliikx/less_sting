@@ -45,6 +45,8 @@ export type PublishResult = {
   offerStatus?: string
   error?: string
   warning?: string
+  /** Created on GameBoost, but its sheet row could not be written (fix with "Write to sheet": nothing is created twice). */
+  sheetMissing?: boolean
 }
 
 export interface DestinationAdapter {

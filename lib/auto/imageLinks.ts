@@ -4,7 +4,7 @@
  * Pure: used by the review checks and the default-image check. A real picture link usually ends in .jpg/.png/.webp
  * or comes from an image server (i.imgur.com, i.postimg.cc, sfunpay.com...).
  */
-const PAGE_HOSTS = /(^|\.)(reddit\.com|redd\.it|youtube\.com|youtu\.be|drive\.google\.com|docs\.google\.com|prnt\.sc|prntscr\.com|steamcommunity\.com|dotabuff\.com|tracker\.gg|funpay\.com|gameboost\.com|eldorado\.gg|discord\.com|t\.me|instagram\.com|facebook\.com|twitter\.com|x\.com|tiktok\.com)$/i
+const PAGE_HOSTS = /(^|\.)(reddit\.com|redd\.it|youtube\.com|youtu\.be|drive\.google\.com|docs\.google\.com|prnt\.sc|prntscr\.com|steamcommunity\.com|dotabuff\.com|tracker\.gg|funpay\.com|gameboost\.com|eldorado\.gg|discord\.com|t\.me|instagram\.com|facebook\.com|twitter\.com|x\.com|tiktok\.com|play\.google\.com|apps\.apple\.com|store\.steampowered\.com|store\.epicgames\.com|wikipedia\.org|fandom\.com)$/i
 /** Album / viewer pages of image sites (the picture itself lives on i.<host>). */
 const VIEWER_HOSTS = /^(www\.)?(imgur\.com|postimg\.cc|postimages\.org|ibb\.co|gyazo\.com|imgbb\.com|lightshot\.com)$/i
 const IMAGE_EXT = /\.(jpe?g|png|webp|gif|heic|avif|bmp)$/i
