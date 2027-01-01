@@ -188,6 +188,9 @@ duplicate-title check), signed session cookie, `proxy.ts` auth for all `/api` ro
 - Offers with no images: the user sets a DEFAULT IMAGE per GameBoost game once (link, not imgur), stored in the sheet's own tab
   `DEFAULT_IMG` (GAME_ID | GAME_NAME | IMAGE_URL | UPDATED_AT; env DEFAULT_IMG_TAB; same own-tab guard as LS_STATE, `lib/state/ownTab.ts`).
   Later offers of that game without images use it automatically (warn flag `default_image`, sheet NOTE "default image").
+  USER 2027-01-01: tab "Default images" (/images, app/images) lists every game's default image with a preview, flags
+  bad ones (web-page link such as a Google Play page, imgur, picture that does not load) and saves/replaces them through
+  /api/auto/default-image (same server checks), so nobody opens the sheet. No delete (the store has none).
 - Speed: page reads START >= 1.5 s apart (shared gate) but up to 3 offers are in flight, so AI calls overlap the next read; 8 offers
   per prepare call; game field specs cached in LS_STATE for 24 h; publish sends 5 per call; existing-offer lookups run in parallel.
 - One compact table to review (status, cleaned title, price, images, game; badges for defaulted fields / removed text), details expand

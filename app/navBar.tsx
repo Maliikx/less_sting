@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 
-export default function NavBar({ active }: { active: "list" | "manage" | "probe" | "auto" | "eldorado" }) {
+export default function NavBar({ active }: { active: "list" | "manage" | "probe" | "auto" | "eldorado" | "images" }) {
   const logout = async () => {
     await fetch("/api/login", { method: "DELETE" }).catch(() => {})
     window.location.href = "/login"
@@ -14,6 +14,7 @@ export default function NavBar({ active }: { active: "list" | "manage" | "probe"
       <Link href="/" className={tab(active === "list")}>New offers</Link>
       <Link href="/auto" className={tab(active === "auto")}>Batch listing</Link>
       <Link href="/manage" className={tab(active === "manage")}>Manage GameBoost offers</Link>
+      <Link href="/images" className={tab(active === "images")}>Default images</Link>
       <button type="button" onClick={logout} className="ml-auto text-xs text-neutral-400 hover:text-white">
         Log out
       </button>
